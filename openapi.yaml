@@ -20,6 +20,16 @@ tags:
   - name: Requests
   - name: Elements
   - name: Contacts
+  - name: Campaign builder
+    description: |
+      Create campaigns and change everything inside them (documents, forms and fields, tasks, text blocks, pages, sections, signatures, videos, conditional logic and settings) with one generic `changes` endpoint. Every change can be previewed with `dryRun`, is checked against a `baseRevision`, and follows the rights and plan limits of the connected user.
+  - name: Campaign settings
+    description: |
+      Read and change the settings of a campaign, grouped like its settings page: `general`, `access`, `ai`, `integrations`, `export`, `approval`, `notifications`, `portal`, `requests` and `communication`. `GET` returns every value in the shape `PATCH` accepts, and you send only what changes. Every property is described in the `CampaignSettings` schema and in `GET /builder/reference?section=campaignSettings&category=<category>`.
+
+      Changes are previewed with `dryRun`, checked against a `baseRevision`, and follow the rights and plan limits of the connected user. Recurring sends, auto-shred, auto-archive and SMS also need `confirm`. Ids that settings point at come from the `choices` endpoints, and secrets (tokens, keys, webhook URLs) are never returned.
+
+      Account settings (team, members, statuses, templates) are not available through the API.
   - name: Webhooks
     description: |
       You can configure webhook endpoints via the API to be notified about events that happen in your Collect account.
@@ -272,6 +282,49 @@ paths:
           $ref: '#/components/responses/500'
         '503':
           $ref: '#/components/responses/503'
+    post:
+      tags:
+        - Campaign builder
+      operationId: create-campaign
+      summary: Create a campaign
+      description: |
+        Creates a campaign as a **draft** (never published, nothing is sent). Start from scratch with `elements`, optional `logic` and `settings`, or duplicate another campaign with `fromCampaignId`.
+        Use `ref` on new elements, fields, tasks and options and `@ref` wherever an id is expected (in logic rules or settings for example). Call `GET /builder/reference` for the allowed properties of each element type.
+
+        `settings` is the same object as `PATCH /campaigns/{campaignId}/settings`. Recurring sends, auto-shred, auto-archive and SMS need their path in `confirm`.
+
+        Send `dryRun: true` to validate and preview without saving. The preview returns a `previewToken` that can be sent when applying the same payload. Publish the draft with `POST /campaigns/{campaignId}/status`.
+
+        Requires the same rights as creating a campaign in the app. Plan quotas apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCampaignBody'
+      responses:
+        '201':
+          description: The campaign was created as a draft (or, with `dryRun`, the preview is returned with status 200).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+        '428':
+          $ref: '#/components/responses/BuilderError'
   '/campaigns/{campaignId}':
     get:
       tags:
@@ -3403,8 +3456,733 @@ paths:
           $ref: '#/components/responses/500'
         '503':
           $ref: '#/components/responses/503'
+  /builder/reference:
+    get:
+      tags:
+        - Campaign builder
+      operationId: get-builder-reference
+      summary: Get the builder reference
+      description: |
+        The reference is self-documenting and is generated from the same specifications that validate your requests, so what it says is exactly what is accepted. Start with no parameter, then drill down.
+
+        - **No parameter**: an overview with what the API does, how to start, the sections, the element types (with their property names) and the recipes.
+        - `section=elements&type=<type>`: every property of one element type (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) with a description, accepted values and what each means, defaults, format, which field types it applies to, constraints between properties and an example. This is where you learn the due date types (`no`, `fixed`, `after-request`, `before-due-date`, `after-due-date`), assignment (`members`, `memberGroups`, `contactPlaceholders`) and the form field settings. `section=elements` alone lists the types and the field types.
+        - `section=recipes` lists tested, complete request bodies for common tasks; add `recipe=<id>` for one (create a campaign, due dates, assign, form fields, conditional logic, e-signature, AI review, campaign settings, team notifications, recurring sends, cloud folder, CRM mapping, the preview then apply loop).
+        - `section=conventions`: ids and `ref`/`@ref`, dates, HTML, merge rules, the preview/apply flow, settings, confirm and the error format.
+        - `section=logic`: conditional logic sources, operators per field type and actions.
+        - `section=campaignSettings`: the campaign settings categories and their blocks, with the rights they need and which need `confirm`; add `category=<category>` for every property of one category.
+        - `section=changes`: the operations accepted by the changes endpoint and their limits.
+        - `section=lookups`: where to get each id you need (members, user groups, placeholders, options, statuses, connected services, logic versions).
+
+        Not everything the app can do is available yet (for example creating contact placeholders, uploading a video, placing signature fields). The reference states these limits where they apply.
+      parameters:
+        - name: section
+          in: query
+          required: false
+          description: Part of the reference to return. Omit for the overview.
+          schema:
+            type: string
+            enum: [conventions, elements, logic, campaignSettings, changes, recipes, lookups]
+        - name: type
+          in: query
+          required: false
+          description: With `section=elements`, return this element type in full.
+          schema:
+            type: string
+            enum: [text, docs, form, tasks, page, section, sign, video]
+        - name: category
+          in: query
+          required: false
+          description: With `section=campaignSettings`, return every property of this category.
+          schema:
+            type: string
+            enum: [general, access, ai, integrations, export, approval, notifications, portal, requests, communication]
+        - name: recipe
+          in: query
+          required: false
+          description: With `section=recipes`, return this recipe.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The builder reference.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    description: An object (overview, one element type, conventions, campaign settings, one settings category, one recipe) or an array (recipes list, lookups), depending on the requested section.
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/definition:
+    get:
+      tags:
+        - Campaign builder
+      operationId: get-campaign-definition
+      summary: Get a campaign definition
+      description: |
+        Returns the editable definition of a campaign: settings, elements (with fields and tasks), the conditional logic and its `revision`. Pass the revision back as `baseRevision` when you change the campaign.
+
+        Logic can be large. Filter the rules with `target`, `source`, `action` or `ruleId` and page through them with `offset` and `limit`. Each rule comes with a plain-language explanation unless `explain=false`.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: include
+          in: query
+          description: Comma-separated parts to return, among `settings`, `elements`, `logic` and `messages`. Default is `settings,elements,logic`.
+          schema:
+            type: string
+        - name: detail
+          in: query
+          description: '`summary` returns a compact element list.'
+          schema:
+            type: string
+            enum: [full, summary]
+        - name: target
+          in: query
+          description: Only the rules that target this element, field or task id.
+          schema:
+            type: string
+        - name: source
+          in: query
+          description: Only the rules with a condition on this source, for example `item:<id>`.
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: Only the rules with this action.
+          schema:
+            type: string
+        - name: ruleId
+          in: query
+          description: Only this rule.
+          schema:
+            type: string
+        - name: explain
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          description: Maximum number of rules (default 200, maximum 1000).
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The campaign definition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDefinition'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/changes:
+    post:
+      tags:
+        - Campaign builder
+      operationId: change-campaign
+      summary: Change a campaign
+      description: |
+        Applies an ordered list of operations to a campaign atomically, plus optional settings. This one endpoint adds, updates, moves and removes elements (documents, forms, fields, tasks, text blocks, pages, sections, signatures, videos) and options, and edits the conditional logic with `setLogic` and `restoreLogic`.
+
+        `settings` is the same object as `PATCH /campaigns/{campaignId}/settings` and can point at elements created in the same call with `@ref`. Recurring sends, auto-shred, auto-archive and SMS need their path in `confirm`. Per-document options (`renaming`, `fileSorting`, `aiExtraction`, `magicSyncCode`) are properties of documents elements, changed with `update`.
+
+        **Safety**
+        - `baseRevision` must be the current revision, otherwise the call fails with `409 revision_conflict`.
+        - `dryRun: true` validates and returns the summary, the impact and a `previewToken` without saving anything.
+        - Element and field types cannot be changed after creation.
+        - Removing something that conditional logic references fails with `referenced_by_logic`, unless `cascadeLogic` is `true`.
+        - Logic can only reference elements, fields and tasks that exist after the change. Cycles, unknown ids, invalid values and send-time actions on answers are rejected, each with the path of the problem.
+        - Every logic change creates a version in the logic history (marked as made through the API).
+        - Rights follow the app: the connected user must be able to edit the campaign and its plan must allow the feature.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeCampaignBody'
+      responses:
+        '200':
+          description: The changes were applied (or previewed with `dryRun`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+        '428':
+          $ref: '#/components/responses/BuilderError'
+  /campaigns/{campaignId}/status:
+    post:
+      tags:
+        - Campaign builder
+      operationId: set-campaign-status
+      summary: Publish, archive or unarchive a campaign
+      description: 'Publishes a draft, or archives / unarchives a campaign. Archiving archives its requests and requires `confirm: true`.'
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [publish, archive, unarchive]
+                confirm:
+                  type: boolean
+                  description: Required to archive.
+      responses:
+        '200':
+          description: The new status.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      status:
+                        type: string
+                      action:
+                        type: string
+                      requestsAffected:
+                        type: integer
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/logic/versions:
+    get:
+      tags:
+        - Campaign builder
+      operationId: list-logic-versions
+      summary: List the logic versions of a campaign
+      description: Lists the saved versions of the conditional logic, newest first, with who saved them, when, through which channel (`app`, `api` or `mcp`) and the optional note.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogicVersion'
+                  total:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/logic/versions/{versionId}:
+    get:
+      tags:
+        - Campaign builder
+      operationId: get-logic-version
+      summary: Get one logic version
+      description: Returns the full logic of a version in the same format as the definition. Restore it with the `restoreLogic` operation.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: versionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The version and its logic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogicVersion'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  '/campaigns/{campaignId}/settings':
+    get:
+      tags:
+        - Campaign settings
+      operationId: get-campaign-settings
+      summary: Get the settings of a campaign
+      description: |
+        Returns every setting of the campaign, grouped like its settings page: `general`, `access`, `ai`, `integrations`, `export`, `approval`, `notifications`, `portal`, `requests` and `communication`. The object has exactly the shape `PATCH` accepts: read it, change a value, and send back only that value.
+
+        Ids inside settings (members, groups, statuses, cloud folders, CRM properties, Slack channels, data fields) come from `GET /campaigns/{campaignId}/settings/choices`. Tokens, keys and webhook URLs are never returned.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+      responses:
+        '200':
+          description: The settings and the campaign `revision` (pass it as `baseRevision` when you change them).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      campaignId:
+                        type: string
+                      revision:
+                        type: string
+                        example: r_3f9c2a1b7d4e5a60
+                      settings:
+                        $ref: '#/components/schemas/CampaignSettings'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+    patch:
+      tags:
+        - Campaign settings
+      operationId: update-campaign-settings
+      summary: Change the settings of a campaign
+      description: |
+        Send only what changes, in the shape `GET` returns. For example `{"portal": {"discussions": {"enabled": true}}}` turns on discussions and leaves every other setting as it is.
+
+        - Objects merge, lists (rules, mappings, lists of ids) are replaced as a whole, `null` clears a property marked nullable, and read-only values are ignored.
+        - Every value is the wanted state: a value that is already set changes nothing, so sending the same body twice is safe.
+        - `dryRun=true` validates and previews without saving: `impact.settings` lists every value that changes with its `before` and `after`, and `confirmRequired` lists the blocks that need `confirm`.
+        - Recurring sends (`requests.recurring`), auto-shred (`approval.autoShred`), auto-archive (`approval.autoArchive`) and SMS (`communication.sms`) message real contacts or delete data. Turning them on or changing them fails with `400 confirmation_required` unless `confirm` lists their path.
+        - With `baseRevision`, the call fails with `409 revision_conflict` if the campaign changed since you read it.
+        - Rights follow the app: each block needs the right its settings page needs (stated in the schema), and plan limits apply.
+        - Settings apply to requests sent from now on. With `applyToOpenRequests=true`, the switches that support it also change the requests already sent.
+
+        The same object is accepted as `settings` in `POST /campaigns` and `POST /campaigns/{campaignId}/changes`, where `confirm` is a body property. There, settings can point at an element created in the same call with `@ref`.
+
+        Per-document options (renaming template, AI extraction fields, file sorting, Magic Sync code) are properties of the documents element: change them with `POST /campaigns/{campaignId}/changes` (see `GET /builder/reference?section=elements&type=docs`).
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - $ref: '#/components/parameters/SettingsDryRun'
+        - $ref: '#/components/parameters/SettingsPreviewToken'
+        - $ref: '#/components/parameters/SettingsBaseRevision'
+        - $ref: '#/components/parameters/SettingsConfirm'
+        - $ref: '#/components/parameters/SettingsApplyToOpenRequests'
+        - $ref: '#/components/parameters/SettingsNote'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CampaignSettings'
+            example:
+              portal:
+                discussions:
+                  enabled: true
+              requests:
+                dueDate:
+                  type: after-request
+                  offsetDays: 14
+      responses:
+        '200':
+          description: The settings were changed (or previewed with `dryRun`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '428':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  '/campaigns/{campaignId}/settings/choices':
+    get:
+      tags:
+        - Campaign settings
+      operationId: get-campaign-settings-choices
+      summary: List the values settings point at
+      description: |
+        Returns the ids campaign settings point at, for your team: members and user groups, statuses, connected cloud storage and their drives, connected CRMs (writable properties, options, pipelines and stages), Slack channels, request data fields, contact fields and contact tags. Each part says which settings use it.
+
+        Only connected services are listed and no secret is returned.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: include
+          in: query
+          required: false
+          description: 'Comma-separated parts to return, among `members`, `userGroups`, `statuses`, `cloudServices`, `crms`, `slackChannels`, `requestDataFields`, `contactFields` and `contactTags`. Default: every part.'
+          schema:
+            type: string
+            example: members,slackChannels
+      responses:
+        '200':
+          description: The choices.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CampaignSettingsChoices'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  '/campaigns/{campaignId}/settings/choices/cloud-folders':
+    get:
+      tags:
+        - Campaign settings
+      operationId: get-campaign-settings-cloud-folders
+      summary: Browse the folders of a connected cloud storage
+      description: |
+        Lists the folders inside `parentId` (the top level when omitted) of a connected cloud storage, with the `path` from the top, so you can pick `integrations.cloudStorage.folderId`.
+
+        Fails with `400 not_connected` when the service is not connected to your account, `400 reconnect_needed` when it must be reconnected in the account settings, and `502 cloud_error` when the service does not answer.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: service
+          in: query
+          required: true
+          schema:
+            type: string
+            enum: [box, dropbox, google-drive, onedrive, sharepoint]
+        - name: driveId
+          in: query
+          required: false
+          description: A drive of the service (`cloudServices[].drives` in the choices). The default drive when omitted.
+          schema:
+            type: string
+        - name: parentId
+          in: query
+          required: false
+          description: The folder to list. The top level when omitted.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The folders.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      service:
+                        type: string
+                      driveId:
+                        type: string
+                        example: default
+                      parentId:
+                        type: string
+                        example: root
+                      folders:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                      path:
+                        type: array
+                        description: The folders from the top level down to `parentId`.
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+        '502':
+          $ref: '#/components/responses/BuilderError'
+  '/campaigns/{campaignId}/settings/{category}':
+    get:
+      tags:
+        - Campaign settings
+      operationId: get-campaign-settings-category
+      summary: Get one category of settings
+      description: Returns one category of the campaign settings, for example `GET /campaigns/{campaignId}/settings/approval`, with the campaign `revision`.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - $ref: '#/components/parameters/SettingsCategory'
+      responses:
+        '200':
+          description: The category, under its own name.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    description: '`campaignId`, `revision`, and the category under its name (for example `approval`).'
+                    properties:
+                      campaignId:
+                        type: string
+                      revision:
+                        type: string
+                    additionalProperties:
+                      type: object
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+    patch:
+      tags:
+        - Campaign settings
+      operationId: update-campaign-settings-category
+      summary: Change one category of settings
+      description: |
+        Works like `PATCH /campaigns/{campaignId}/settings` with the blocks of one category as the body. For example `PATCH /campaigns/{campaignId}/settings/portal` with `{"discussions": {"enabled": true}}`.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - $ref: '#/components/parameters/SettingsCategory'
+        - $ref: '#/components/parameters/SettingsDryRun'
+        - $ref: '#/components/parameters/SettingsPreviewToken'
+        - $ref: '#/components/parameters/SettingsBaseRevision'
+        - $ref: '#/components/parameters/SettingsConfirm'
+        - $ref: '#/components/parameters/SettingsApplyToOpenRequests'
+        - $ref: '#/components/parameters/SettingsNote'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: '#/components/schemas/CampaignSettingsGeneral'
+                - $ref: '#/components/schemas/CampaignSettingsAccess'
+                - $ref: '#/components/schemas/CampaignSettingsAI'
+                - $ref: '#/components/schemas/CampaignSettingsIntegrations'
+                - $ref: '#/components/schemas/CampaignSettingsExport'
+                - $ref: '#/components/schemas/CampaignSettingsApproval'
+                - $ref: '#/components/schemas/CampaignSettingsNotifications'
+                - $ref: '#/components/schemas/CampaignSettingsPortal'
+                - $ref: '#/components/schemas/CampaignSettingsRequests'
+                - $ref: '#/components/schemas/CampaignSettingsCommunication'
+            example:
+              discussions:
+                enabled: true
+              lockAfterSubmission:
+                enabled: true
+      responses:
+        '200':
+          description: The settings were changed (or previewed with `dryRun`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '428':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
 components:
   parameters:
+    BuilderCampaignId:
+      name: campaignId
+      in: path
+      required: true
+      description: The ID of the campaign.
+      schema:
+        type: string
+    SettingsCategory:
+      name: category
+      in: path
+      required: true
+      description: The settings category.
+      schema:
+        type: string
+        enum: [general, access, ai, integrations, export, approval, notifications, portal, requests, communication]
+    SettingsDryRun:
+      name: dryRun
+      in: query
+      required: false
+      description: Validate and preview only; nothing is saved. The preview returns a `previewToken`.
+      schema:
+        type: boolean
+    SettingsPreviewToken:
+      name: previewToken
+      in: query
+      required: false
+      description: Token returned by the preview of the same body. Optional through the API, required through the MCP.
+      schema:
+        type: string
+    SettingsBaseRevision:
+      name: baseRevision
+      in: query
+      required: false
+      description: The `revision` you read. The call fails with `409 revision_conflict` if the campaign changed since.
+      schema:
+        type: string
+    SettingsConfirm:
+      name: confirm
+      in: query
+      required: false
+      description: Comma-separated block paths you confirm, among `requests.recurring`, `approval.autoShred`, `approval.autoArchive` and `communication.sms`. Needed to turn them on or change them.
+      schema:
+        type: string
+        example: requests.recurring
+    SettingsApplyToOpenRequests:
+      name: applyToOpenRequests
+      in: query
+      required: false
+      description: Also change the requests already sent, for the switches that support it.
+      schema:
+        type: boolean
+        default: false
+    SettingsNote:
+      name: note
+      in: query
+      required: false
+      description: A short note kept with the change in the audit log (300 characters at most).
+      schema:
+        type: string
     PlaceholderRequestId:
       name: requestId
       in: path
@@ -3420,6 +4198,1958 @@ components:
       schema:
         type: string
   schemas:
+    BuilderProblem:
+      type: object
+      properties:
+        level:
+          type: string
+          enum: [error, warning]
+        code:
+          type: string
+          example: unknown_target
+        path:
+          type: string
+          example: operations[0].rules[2].targets[0]
+        message:
+          type: string
+        confirm:
+          type: string
+          description: With `confirmation_required`, the block path to send in `confirm`.
+          example: approval.autoShred
+        currentRevision:
+          type: string
+          description: With `revision_conflict`, the current revision.
+    CreateCampaignBody:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        fromCampaignId:
+          type: string
+          description: Duplicate this campaign instead of starting empty.
+        elements:
+          type: array
+          description: Elements to create. Each has a `type` (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) and the properties listed by `GET /builder/reference`. Forms contain `fields`, tasks elements contain `tasks`.
+          items:
+            type: object
+        logic:
+          $ref: '#/components/schemas/Logic'
+        settings:
+          $ref: '#/components/schemas/CampaignSettings'
+        confirm:
+          $ref: '#/components/schemas/SettingsConfirmList'
+        note:
+          type: string
+        dryRun:
+          type: boolean
+        previewToken:
+          type: string
+    ChangeCampaignBody:
+      type: object
+      properties:
+        baseRevision:
+          type: string
+          description: The `revision` you read. The call fails with `409 revision_conflict` if the campaign changed since.
+        dryRun:
+          type: boolean
+          description: Validate and preview only; nothing is saved.
+        previewToken:
+          type: string
+          description: Token returned by the preview of the same payload. Optional through the API, required through the MCP.
+        note:
+          type: string
+        cascadeLogic:
+          type: boolean
+          description: When removing elements, also remove the rules and conditions that reference them.
+        applyToOpenRequests:
+          type: boolean
+          description: Also apply the change to requests already sent from the campaign.
+        settings:
+          $ref: '#/components/schemas/CampaignSettings'
+        confirm:
+          $ref: '#/components/schemas/SettingsConfirmList'
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeOperation'
+    ChangeOperation:
+      type: object
+      required: [op]
+      description: |
+        One change. `add` creates an element, field, task or option (`ref` names it for later use as `@ref`), `update` changes it with `set` (nested objects are merged one level deep, arrays are replaced, fields and tasks are merged by id), `move` reorders, `remove` deletes. `setLogic` (`mode` `replace` or `patch`, with `rules`, `removeRules`, `defaultHide`, `defaultNotRequested`, `confirmClear`) and `restoreLogic` (`versionId`) change the conditional logic; only one logic operation is allowed per call.
+      properties:
+        op:
+          type: string
+          enum: [add, update, move, remove, setLogic, restoreLogic]
+      additionalProperties: true
+    Logic:
+      type: object
+      properties:
+        defaultHide:
+          type: array
+          description: Ids hidden until a rule shows them.
+          items:
+            type: string
+        defaultNotRequested:
+          type: array
+          description: Ids not requested until a rule requests them.
+          items:
+            type: string
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogicRule'
+    LogicRule:
+      type: object
+      required: [conditions, action, targets]
+      properties:
+        id:
+          type: string
+        match:
+          type: string
+          enum: [all, any]
+          default: all
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogicCondition'
+        action:
+          type: string
+          enum: [show, hide, request, dontRequest, triggerSignature, refreshMergeFields]
+        targets:
+          type: array
+          description: Ids of existing elements, fields or tasks (or `@ref` when creating them in the same call).
+          items:
+            type: string
+        explanation:
+          type: string
+          readOnly: true
+    LogicCondition:
+      type: object
+      required: [source, operator]
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+          description: '`item:<id>`, `contact:<property>`, `contactField:<variable>`, `requestData:<variable>`, `request:status`, `hubspot:<object>.<property>` or `pipedrive:<object>.<property>`.'
+        operator:
+          type: string
+          description: Allowed operators depend on the type of the source, see `GET /builder/reference`.
+        value:
+          type: string
+          description: For choice fields this is the option id. Dates are `MM-DD-YYYY`.
+        values:
+          type: array
+          items:
+            type: string
+    CampaignDefinition:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            status:
+              type: string
+            revision:
+              type: string
+              example: r_3f9c2a1b7d4e5a60
+            settings:
+              $ref: '#/components/schemas/CampaignSettings'
+            elements:
+              type: array
+              items:
+                type: object
+            logic:
+              allOf:
+                - $ref: '#/components/schemas/Logic'
+                - type: object
+                  properties:
+                    ruleCount:
+                      type: integer
+            openRequests:
+              type: integer
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    LogicVersion:
+      type: object
+      properties:
+        id:
+          type: string
+        savedAt:
+          type: string
+          format: date-time
+        savedBy:
+          type: string
+        source:
+          type: string
+          enum: [app, api, mcp, unknown]
+        note:
+          type: string
+        ruleCount:
+          type: integer
+        rules:
+          type: array
+          description: Only when a single version is requested.
+          items:
+            $ref: '#/components/schemas/LogicRule'
+    BuilderResult:
+      type: object
+      description: Result of a creation or a change. With `dryRun` the preview fields are returned and nothing is saved.
+      properties:
+        dryRun:
+          type: boolean
+        applied:
+          type: boolean
+        id:
+          type: string
+        status:
+          type: string
+        revision:
+          type: string
+        previousRevision:
+          type: string
+        previewToken:
+          type: string
+        previewExpiresInSeconds:
+          type: integer
+        summary:
+          type: array
+          items:
+            type: object
+        impact:
+          type: object
+          description: 'In a preview, what the change does: element counts, logic before and after, `settings` (every setting value that changes, see `SettingsChange`), `openRequests` and `effect` in plain words.'
+        refs:
+          type: object
+          description: Maps each `ref` you used to the id it received. A preview and the apply that follows give the same ids.
+          additionalProperties:
+            type: string
+        confirmRequired:
+          type: array
+          description: In a preview, the settings blocks that need `confirm` before they can be applied, with the reason to show the user.
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+                example: requests.recurring
+              reason:
+                type: string
+        settingsChanged:
+          type: array
+          description: After an apply, the settings blocks that changed.
+          items:
+            type: string
+          example: [portal.discussions]
+        settings:
+          type: array
+          description: After an apply, every setting value that changed.
+          items:
+            $ref: '#/components/schemas/SettingsChange'
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/BuilderProblem'
+    SettingsConfirmList:
+      type: array
+      description: Settings blocks the user explicitly agreed to change. Needed to turn on or change recurring sends, auto-shred, auto-archive and SMS.
+      items:
+        type: string
+        enum: [requests.recurring, approval.autoShred, approval.autoArchive, communication.sms]
+      example: [requests.recurring]
+    CampaignSettingsGeneral:
+      type: object
+      properties:
+        name:
+          type: string
+          maxLength: 200
+          minLength: 1
+          description: 'Name of the campaign in your campaign list.'
+          example: 'KYC onboarding'
+        title:
+          type: string
+          maxLength: 200
+          description: 'Title shown to recipients at the top of the request.'
+          example: 'Welcome to Acme'
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Introduction shown under the title (HTML).'
+          example: '<p>Please send the documents below.</p>'
+        disableReadMore:
+          type: boolean
+          description: 'Show the whole description (true) instead of cutting it with "Read more" (false).'
+          example: false
+        firstPageName:
+          type: string
+          maxLength: 100
+          description: 'Name of the first page (shown when the campaign has several pages).'
+          example: 'Your details'
+        firstSectionName:
+          type: string
+          maxLength: 100
+          description: 'Name of the first section (shown when the campaign has sections).'
+          example: Identity
+      additionalProperties: false
+      description: 'General: Name, title and first page of the campaign (set in the builder).'
+    CampaignSettingsAccess:
+      type: object
+      properties:
+        privacy:
+          type: string
+          enum: [private, public]
+          description: 'Who in your team sees the campaign. private: Only its members (access.members). public: Every team member. Needs the `campaigns-members` right.'
+          example: private
+        members:
+          type: array
+          items:
+            type: string
+            maxLength: 64
+          maxItems: 500
+          uniqueItems: true
+          description: 'Team members of the campaign (user ids from choices.members). The creator always stays a member. Needs the `campaigns-members` right.'
+          example: [u_alice, u_bob]
+      additionalProperties: false
+      description: 'Access: Who in your team can see and work on the campaign.'
+    CampaignSettingsAI:
+      type: object
+      properties:
+        fileRenaming:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Renames uploaded files with the template set on each documents element (element property "renaming": merge variables, or AI when AI operations are enabled). Shown under Approval when AI operations are off.'
+          example:
+            enabled: true
+        aiValidation:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Lets AI review submissions of the elements whose validation.mode is "smart" or "smartCriteria". Turning it on queues the AI review of submissions already received.'
+          example:
+            enabled: true
+        aiExtraction:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Extracts data from uploaded documents with the fields set on each documents element (element property "aiExtraction").'
+          example:
+            enabled: true
+        promptImprovements:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Collects reviewer feedback on AI results so better prompts can be tested and published (the review itself is done in the app).'
+          example:
+            enabled: true
+      additionalProperties: false
+      description: 'AI Hub: AI features of the campaign. The per-document instructions (renaming template, extraction fields, validation prompts) are set on the elements.'
+    CampaignSettingsIntegrations:
+      type: object
+      properties:
+        cloudStorage:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Copy uploaded files to the cloud folder.'
+            service:
+              type: string
+              nullable: true
+              enum: [box, dropbox, google-drive, onedrive, sharepoint]
+              description: 'Connected cloud storage (choices.cloudServices).'
+              example: google-drive
+            driveId:
+              type: string
+              nullable: true
+              maxLength: 300
+              description: 'Drive inside the service (choices.cloudServices[].drives) for Google shared drives and SharePoint; "default" or null = the main drive.'
+              example: default
+            folderId:
+              type: string
+              nullable: true
+              maxLength: 500
+              description: 'Destination folder id from GET /campaigns/<id>/settings/choices/cloud-folders ("root" = top level).'
+              example: '1AbCdEf'
+            folderPath:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                    description: Id.
+                  name:
+                    type: string
+                    maxLength: 300
+                    description: 'Folder name.'
+                additionalProperties: false
+              maxItems: 50
+              description: 'Breadcrumb of the folder shown in the app: the "path" returned by the cloud-folders lookup. Optional.'
+            fileNameTemplate:
+              type: string
+              maxLength: 500
+              minLength: 1
+              description: 'Sub-folders and name of each synced file, with merge variables.'
+              default: '/{contact_first_name} {contact_last_name}/{doc_name}'
+              example: '/{contact_first_name} {contact_last_name}/{doc_name}'
+            syncWhen:
+              type: string
+              enum: [upload, validation, completion, manually]
+              description: 'When files are copied. upload: As soon as a file is uploaded. validation: When the element is approved. completion: When the request is completed. manually: Only from the app or an automation.'
+              default: upload
+              example: upload
+          additionalProperties: false
+          description: 'Copies uploaded files to Box, Dropbox, Google Drive, OneDrive or SharePoint.'
+          example:
+            enabled: true
+            service: google-drive
+            folderId: '1AbCdEf'
+            syncWhen: validation
+        crmSync:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Send form answers to the CRM.'
+            crm:
+              type: string
+              nullable: true
+              enum: [hubspot, pipedrive]
+              description: 'Connected CRM (choices.crms).'
+              example: hubspot
+            syncWhen:
+              type: string
+              enum: [filled, validation, completion]
+              description: 'When answers are sent. filled: When the form is submitted. validation: When the element is approved. completion: When the request is completed.'
+              default: filled
+              example: filled
+            createMissingRecords:
+              type: boolean
+              description: 'HubSpot only: create the contact, company, deal, ticket or project when the request has none linked.'
+              example: false
+            mappings:
+              type: array
+              items:
+                type: object
+                properties:
+                  fieldId:
+                    type: string
+                    maxLength: 100
+                    description: 'Form field id from the definition. Address parts: <fieldId>_country, _region, _postcode, _place, _address; date range parts: <fieldId>_start, _end.'
+                    example: F1
+                  property:
+                    type: string
+                    maxLength: 200
+                    description: 'CRM property id from choices.crms[].properties (it names the object: hs_contact_, hs_company_, hs_deal_, hs_ticket_, hs_project_, pipe_contact_, pipe_company_, pipe_deal_).'
+                    example: hs_contact_firstname
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        optionId:
+                          type: string
+                          maxLength: 64
+                          description: 'Option id of the field ("true" / "false" for yes-no and checkbox fields when the CRM property is a list).'
+                          example: O1
+                        value:
+                          type: string
+                          maxLength: 200
+                          description: 'CRM option value (choices.crms[].properties[].options[].value).'
+                          example: lead
+                      required: [optionId, value]
+                      additionalProperties: false
+                    maxItems: 200
+                    description: 'For choice fields mapped to a CRM list property: which CRM value each option sends.'
+                required: [fieldId, property]
+                additionalProperties: false
+              maxItems: 500
+              description: 'Which form field goes to which CRM property. The whole list is replaced when you send it.'
+          additionalProperties: false
+          description: 'Sends form answers to HubSpot or Pipedrive properties. Needs the `campaigns-edit` right.'
+          example:
+            enabled: true
+            crm: hubspot
+            syncWhen: filled
+            mappings:
+              - fieldId: F1
+                property: hs_contact_firstname
+        crmStatusSync:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Move CRM deals, tickets or projects when the request status changes.'
+            crm:
+              type: string
+              nullable: true
+              enum: [hubspot, pipedrive]
+              description: 'Connected CRM (choices.crms).'
+              example: hubspot
+            deals:
+              type: array
+              items:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    maxLength: 64
+                    description: 'Collect request status: pending, due, waiting, completed, rejected, or a custom status id (choices.statuses where usableIn includes "crmStatusSync").'
+                    example: completed
+                  pipelineId:
+                    type: string
+                    maxLength: 100
+                    description: 'CRM pipeline id (choices.crms[].pipelines.deals).'
+                    example: default
+                  stageId:
+                    type: string
+                    maxLength: 100
+                    description: 'CRM stage id inside that pipeline.'
+                    example: closedwon
+                required: [status, pipelineId, stageId]
+                additionalProperties: false
+              maxItems: 100
+              description: 'Collect status to CRM deal stage. One entry per Collect status.'
+              example:
+                - status: completed
+                  pipelineId: default
+                  stageId: closedwon
+            tickets:
+              type: array
+              items:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    maxLength: 64
+                    description: 'Collect request status: pending, due, waiting, completed, rejected, or a custom status id (choices.statuses where usableIn includes "crmStatusSync").'
+                    example: completed
+                  pipelineId:
+                    type: string
+                    maxLength: 100
+                    description: 'CRM pipeline id (choices.crms[].pipelines.tickets).'
+                    example: default
+                  stageId:
+                    type: string
+                    maxLength: 100
+                    description: 'CRM stage id inside that pipeline.'
+                    example: closedwon
+                required: [status, pipelineId, stageId]
+                additionalProperties: false
+              maxItems: 100
+              description: 'Collect status to CRM ticket stage. One entry per Collect status.'
+              example:
+                - status: completed
+                  pipelineId: default
+                  stageId: closedwon
+            projects:
+              type: array
+              items:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    maxLength: 64
+                    description: 'Collect request status: pending, due, waiting, completed, rejected, or a custom status id (choices.statuses where usableIn includes "crmStatusSync").'
+                    example: completed
+                  pipelineId:
+                    type: string
+                    maxLength: 100
+                    description: 'CRM pipeline id (choices.crms[].pipelines.projects).'
+                    example: default
+                  stageId:
+                    type: string
+                    maxLength: 100
+                    description: 'CRM stage id inside that pipeline.'
+                    example: closedwon
+                required: [status, pipelineId, stageId]
+                additionalProperties: false
+              maxItems: 100
+              description: 'Collect status to CRM project stage. One entry per Collect status.'
+              example:
+                - status: completed
+                  pipelineId: default
+                  stageId: closedwon
+          additionalProperties: false
+          description: 'Updates the stage of the linked CRM deal, ticket (HubSpot) or project (HubSpot) from the request status. Needs the `campaigns-edit` right.'
+          example:
+            enabled: true
+            crm: hubspot
+            deals:
+              - status: completed
+                pipelineId: default
+                stageId: closedwon
+      additionalProperties: false
+      description: 'Integrations: Cloud storage and CRM syncs. The services must be connected to your account first; choices lists what is connected.'
+    CampaignSettingsExport:
+      type: object
+      properties:
+        zip:
+          type: object
+          properties:
+            archiveName:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{contact_last_name} - {request_name}'
+              additionalProperties: false
+              description: 'Name of the zip of one request.'
+              example:
+                enabled: true
+                template: '{contact_last_name} - {request_name}'
+            fileNames:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{item_name} - {contact_last_name}'
+              additionalProperties: false
+              description: 'Names of the files inside the zip of one request.'
+              example:
+                enabled: true
+                template: '{item_name} - {contact_last_name}'
+            fileNamesFromList:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{contact_last_name}/{item_name}'
+              additionalProperties: false
+              description: 'Names of the files when several requests are downloaded from the list.'
+              example:
+                enabled: true
+                template: '{contact_last_name}/{item_name}'
+            includeSignedDocuments:
+              type: boolean
+              description: 'Add the signed documents of e-signature elements to the zip.'
+              example: true
+          additionalProperties: false
+          description: 'Zip downloads: names of the archive and of the files inside. Needs the `campaigns-export` right.'
+          example:
+            archiveName:
+              enabled: true
+              template: '{contact_last_name} - {request_name}'
+        formPdf:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Add the form answers as PDF to downloads and exports.'
+            onePdfPerForm:
+              type: boolean
+              description: 'One PDF per form element (true) or one PDF for all forms (false).'
+            showLogo:
+              type: boolean
+              description: 'Show the branding logo in the PDF.'
+            includeMetadata:
+              type: boolean
+              description: 'Add the request details (contact, dates, status) at the top.'
+            showElementTitles:
+              type: boolean
+              description: 'Print the title of each element.'
+            hideHiddenElements:
+              type: boolean
+              description: 'Leave out elements hidden by conditional logic.'
+            avoidPageBreaks:
+              type: boolean
+              description: 'Avoid cutting a question across two pages.'
+            fileName:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{request_name} - answers'
+              additionalProperties: false
+              description: 'Name of the PDF in the download of one request.'
+              example:
+                enabled: true
+                template: '{request_name} - answers'
+            fileNameFromList:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{contact_last_name} - answers'
+              additionalProperties: false
+              description: 'Name of the PDF when several requests are downloaded from the list.'
+              example:
+                enabled: true
+                template: '{contact_last_name} - answers'
+          additionalProperties: false
+          description: 'PDF of the form answers in downloads and exports. Needs the `campaigns-export` right.'
+          example:
+            enabled: true
+            onePdfPerForm: false
+            showLogo: true
+      additionalProperties: false
+      description: 'Export: How downloads and exports are named and what they contain. Needs the campaigns-export right.'
+    CampaignSettingsApproval:
+      type: object
+      properties:
+        autoApprove:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Approves submissions automatically: no review step by your team. With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+        reopenOnReject:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Reopen a request waiting for validation when elements are rejected.'
+            trigger:
+              type: string
+              enum: [complete, immediate]
+              description: 'When the request reopens. complete: Once every element has been reviewed. immediate: As soon as one element is rejected.'
+              default: complete
+              example: complete
+            notifyContact:
+              type: boolean
+              description: 'Email the contact when the request reopens.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Reopens the request for the contact when elements are rejected. Needs the `campaigns-edit` right.'
+          example:
+            enabled: true
+            trigger: complete
+            notifyContact: true
+        fileSorter:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Sorts the files of each documents element with the order set on the element (element property "fileSorting").'
+          example:
+            enabled: true
+        documentExpiry:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Track the expiry date of documents and update the request when one expires.'
+            notifyContact:
+              type: boolean
+              description: 'Email the contact when a document expires.'
+            emailSubject:
+              type: string
+              nullable: true
+              maxLength: 300
+              description: 'Subject of that email (10 characters or more).'
+              example: 'Your document has expired'
+            emailBody:
+              type: string
+              nullable: true
+              maxLength: 20000
+              description: 'Body of that email (20 characters or more), with merge variables.'
+              example: 'Hello {contact_first_name}, please upload a valid copy.'
+          additionalProperties: false
+          description: 'Expiry of uploaded documents. The expiry date comes from AI extraction (element "aiExtraction.expirationDate") or is set in the app.'
+          example:
+            enabled: true
+            notifyContact: false
+        autoShred:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Delete uploaded files automatically. Deleted files cannot be recovered.'
+            scope:
+              type: string
+              enum: [all, selection]
+              description: 'Which files. all: Every file, with afterDays and trigger. selection: Only the documents elements listed in elements, each with its own rule.'
+              default: all
+              example: all
+            afterDays:
+              type: integer
+              nullable: true
+              minimum: 1
+              maximum: 3650
+              description: 'Scope "all": days to wait after the trigger.'
+              example: 30
+            trigger:
+              type: string
+              nullable: true
+              enum: [upload, element-approved, request-completed]
+              description: 'Scope "all": what starts the countdown. upload: The file is uploaded. element-approved: The element is approved. request-completed: The request is completed.'
+              example: request-completed
+            elements:
+              type: array
+              items:
+                type: object
+                properties:
+                  elementId:
+                    type: string
+                    maxLength: 64
+                    description: 'Documents element id.'
+                    example: E2
+                  afterDays:
+                    type: integer
+                    minimum: 1
+                    maximum: 3650
+                    description: 'Days to wait after the trigger before the files are deleted.'
+                    example: 30
+                  trigger:
+                    type: string
+                    enum: [upload, element-approved, request-completed]
+                    description: 'What starts the countdown. upload: The file is uploaded. element-approved: The element is approved. request-completed: The request is completed.'
+                    example: request-completed
+                required: [elementId, afterDays, trigger]
+                additionalProperties: false
+              maxItems: 500
+              description: 'Scope "selection": the documents elements to shred and their rule.'
+          additionalProperties: false
+          description: 'Schedules the deletion of uploaded files. Turning it on or changing it needs `confirm` with `approval.autoShred`.'
+          example:
+            enabled: true
+            scope: all
+            afterDays: 90
+            trigger: request-completed
+        autoArchive:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Archive or delete requests automatically.'
+            rules:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                    description: 'Rule id. Leave out for a new rule.'
+                  action:
+                    type: string
+                    enum: [archive, delete]
+                    description: 'What happens to the request. archive: The request is archived. delete: The request and its files are deleted for good.'
+                    example: archive
+                  afterDays:
+                    type: integer
+                    minimum: 1
+                    maximum: 3650
+                    description: 'Days the request has been in one of the statuses.'
+                    example: 30
+                  statuses:
+                    type: array
+                    items:
+                      type: string
+                      maxLength: 64
+                    maxItems: 30
+                    minItems: 1
+                    uniqueItems: true
+                    description: 'Request statuses that start the countdown: draft, error, open, completed, waiting, due, closed, canceled, rejected, archived, or a custom status variable (choices.statuses where usableIn includes "autoArchive").'
+                    example: [completed]
+                required: [action, afterDays, statuses]
+                additionalProperties: false
+              maxItems: 20
+              description: 'Rules, applied in order.'
+          additionalProperties: false
+          description: 'Archives or deletes requests some days after they reach a status. Turning it on or changing the rules needs `confirm` with `approval.autoArchive`.'
+          example:
+            enabled: true
+            rules:
+              - action: archive
+                afterDays: 30
+                statuses: [completed]
+      additionalProperties: false
+      description: 'Approval: How submissions are reviewed, and what happens to files and requests afterwards.'
+    CampaignSettingsNotifications:
+      type: object
+      properties:
+        email:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Send the email notifications below.'
+            rules:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                    description: 'Rule id. Leave out for a new rule.'
+                  name:
+                    type: string
+                    maxLength: 200
+                    minLength: 1
+                    description: 'Name of the rule (shown in the app).'
+                    example: 'Tell the account manager'
+                  when:
+                    type: string
+                    enum: [submitted, changed, selection]
+                    description: 'What triggers the email. submitted: The recipient submits the request. changed: Each upload, form or signature (grouped by 30 minutes). selection: An upload, form or signature in one of the elements listed in elements.'
+                    example: submitted
+                  elements:
+                    type: array
+                    items:
+                      type: string
+                      maxLength: 64
+                    maxItems: 500
+                    uniqueItems: true
+                    description: 'Element ids, for when = "selection".'
+                  recipients:
+                    type: object
+                    properties:
+                      requestCreator:
+                        type: boolean
+                        description: 'The team member who sent the request.'
+                      campaignCreator:
+                        type: boolean
+                        description: 'The creator of the campaign.'
+                      assignee:
+                        type: boolean
+                        description: 'The team members assigned to the element or request.'
+                      users:
+                        type: array
+                        items:
+                          type: string
+                          maxLength: 64
+                        maxItems: 200
+                        uniqueItems: true
+                        description: 'Team members (user ids from choices.members).'
+                      groups:
+                        type: array
+                        items:
+                          type: string
+                          maxLength: 64
+                        maxItems: 100
+                        uniqueItems: true
+                        description: 'User groups (ids from choices.userGroups).'
+                    additionalProperties: false
+                    description: 'Who receives the email. Set at least one.'
+                    example:
+                      campaignCreator: true
+                required: [name, when, recipients]
+                additionalProperties: false
+              maxItems: 50
+              description: 'Notification rules. The whole list is replaced when you send it.'
+          additionalProperties: false
+          description: 'Emails to your team when recipients submit.'
+          example:
+            enabled: true
+            rules:
+              - name: Submitted
+                when: submitted
+                recipients:
+                  campaignCreator: true
+        slack:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Post the Slack notifications below.'
+            rules:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                    description: 'Rule id. Leave out for a new rule.'
+                  name:
+                    type: string
+                    maxLength: 200
+                    description: 'Name of the rule (shown in the app).'
+                    example: 'Ops channel'
+                  channelId:
+                    type: string
+                    maxLength: 64
+                    description: 'Slack channel connection id (choices.slackChannels).'
+                    example: sl_123
+                  when:
+                    type: string
+                    enum: [submitted, changed, selection, chat]
+                    description: 'What triggers the message. submitted: The recipient submits the request. changed: Each upload, form or signature. selection: An upload, form or signature in one of the elements listed in elements. chat: New internal discussion messages.'
+                    example: submitted
+                  elements:
+                    type: array
+                    items:
+                      type: string
+                      maxLength: 64
+                    maxItems: 500
+                    uniqueItems: true
+                    description: 'Element ids, for when = "selection".'
+                required: [channelId, when]
+                additionalProperties: false
+              maxItems: 50
+              description: 'Slack rules. The whole list is replaced when you send it.'
+          additionalProperties: false
+          description: 'Messages to Slack channels connected to your account.'
+          example:
+            enabled: true
+            rules:
+              - name: Ops
+                channelId: sl_123
+                when: submitted
+      additionalProperties: false
+      description: 'Notifications: Emails and Slack messages to your team when recipients submit.'
+    CampaignSettingsPortal:
+      type: object
+      properties:
+        passwordProtection:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Ask recipients for a one-time code sent by email before they open the portal.'
+            alwaysAsk:
+              type: boolean
+              description: 'Ask for the code at every visit (true) or once per device (false). Always applies to requests already sent too.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Portal protection with a one-time code sent by email (there is no stored password). With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+            alwaysAsk: false
+        discussions:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Chat between the recipient and your team inside the portal. With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+        requireCompleteSubmission:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Recipients can submit only once every element is done or skipped on purpose (no partial submission). With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+        lockAfterSubmission:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Locks the portal after submission; your team can reopen it. With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+        submissionConfirmationEmail:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Emails the recipient a confirmation after they submit (text: communication.emailTemplates.confirmationWithApproval / confirmationWithoutApproval).'
+          example:
+            enabled: true
+        scanner:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Lets recipients scan documents with their phone camera into a PDF (beta). With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+      additionalProperties: false
+      description: 'Portal Settings: How the portal behaves for recipients. With applyToOpenRequests the switches marked so also change requests already sent.'
+    CampaignSettingsRequests:
+      type: object
+      properties:
+        collaboration:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Several people can contribute to the same request portal.'
+            notifyNewContributors:
+              type: boolean
+              description: 'Email people when they are added as contributors.'
+            emailSubject:
+              type: string
+              nullable: true
+              maxLength: 300
+              description: 'Subject of that email (10 characters or more).'
+              example: 'You have been invited to contribute'
+            emailBody:
+              type: string
+              nullable: true
+              maxLength: 20000
+              description: 'Body of that email (20 characters or more), with merge variables.'
+              example: 'Hello, {contact_first_name} invited you to help with {request_name}.'
+            copyMainContact:
+              type: boolean
+              description: 'Copy the main contact on that email.'
+            contactsCanAddContributors:
+              type: boolean
+              description: 'Contacts can invite other contributors from the portal.'
+            showTeamMembersOnPortal:
+              type: boolean
+              description: 'Show the team members working on the request in the portal.'
+          additionalProperties: false
+          description: 'Several contributors on one request. With `applyToOpenRequests=true`, `enabled` also changes the requests already sent.'
+          example:
+            enabled: true
+            contactsCanAddContributors: true
+        shareableLink:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Anyone with the link can start their own request by entering their contact details.'
+            findByEmail:
+              type: boolean
+              description: 'Reuse the existing contact when the email is known.'
+            blockInvitationEmail:
+              type: boolean
+              description: 'Do not send the invitation email to people who start from the link.'
+            welcomeMessage:
+              type: string
+              maxLength: 5000
+              description: 'Text of the start page.'
+              example: 'Start your onboarding here.'
+            buttonLabel:
+              type: string
+              maxLength: 100
+              description: 'Label of the start button.'
+              example: Start
+          additionalProperties: false
+          description: 'A public link that creates a request for whoever fills it. The link itself is in the app.'
+          example:
+            enabled: true
+            welcomeMessage: 'Start your onboarding here.'
+            buttonLabel: Start
+        recurring:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Send this campaign again on a schedule. Needs the requests-send right; turning it on or changing it needs confirm.'
+            repeats:
+              type: string
+              enum: [weekly, monthly]
+              description: 'Rhythm of the schedule.'
+              default: weekly
+              example: monthly
+            every:
+              type: integer
+              minimum: 1
+              maximum: 12
+              description: 'Every N weeks or months.'
+              default: 1
+              example: 1
+            weekDays:
+              type: array
+              items:
+                type: string
+                enum: [monday, tuesday, wednesday, thursday, friday, saturday, sunday]
+              maxItems: 7
+              uniqueItems: true
+              description: 'Weekly: the days of the week.'
+              example: [monday]
+            monthDay:
+              type: string
+              nullable: true
+              maxLength: 20
+              pattern: '^(?:[1-9]|[12]\d|3[01]|(?:first|last)-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))$'
+              description: 'Monthly: a day number "1" to "31", or "first-<weekday>" / "last-<weekday>" (for example "first-monday").'
+              example: '1'
+            time:
+              type: string
+              maxLength: 5
+              pattern: '^([01]\d|2[0-3]):[0-5]\d$'
+              description: 'Sending time, HH:MM in the team time zone.'
+              default: '09:00'
+              example: '09:00'
+            startsOn:
+              type: string
+              nullable: true
+              maxLength: 10
+              pattern: '^\d{4}-\d{2}-\d{2}$'
+              description: 'First possible sending day (YYYY-MM-DD, team time zone); null = from today.'
+              example: '2027-01-04'
+            recipients:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 1000
+              uniqueItems: true
+              description: 'Contact ids that receive each request (GET /contacts).'
+            recipientTags:
+              type: array
+              items:
+                type: string
+                maxLength: 100
+              maxItems: 100
+              uniqueItems: true
+              description: 'Contact tags: every contact with one of these tags receives it (choices.contactTags).'
+            nextRun:
+              type: string
+              nullable: true
+              maxLength: 40
+              description: 'Read only: next sending time (ISO 8601).'
+              readOnly: true
+              example: '2027-01-04T09:00:00+01:00'
+          additionalProperties: false
+          description: 'Sends the campaign again on a weekly or monthly schedule to contacts or tags. Turning it on or changing it needs `confirm` with `requests.recurring`. Needs the `requests-send` right.'
+          example:
+            enabled: true
+            repeats: monthly
+            every: 1
+            monthDay: '1'
+            time: '09:00'
+            recipientTags: [client]
+        dueDate:
+          type: object
+          properties:
+            type:
+              type: string
+              enum: ['no', fixed, after-request]
+              description: 'Due date of the requests. no: No due date. fixed: The same calendar date for every request (date). after-request: N days after each request is sent (offsetDays).'
+              default: 'no'
+              example: after-request
+            date:
+              type: string
+              nullable: true
+              maxLength: 10
+              pattern: '^\d{4}-\d{2}-\d{2}$'
+              description: 'Type "fixed": the date, YYYY-MM-DD, today or later in the team time zone (due at 11:59 PM).'
+              example: '2027-03-31'
+            offsetDays:
+              type: integer
+              nullable: true
+              minimum: 0
+              maximum: 3650
+              description: 'Type "after-request": number of days.'
+              example: 14
+            lockPortalWhenOverdue:
+              type: boolean
+              description: 'Close the portal once the due date has passed.'
+              example: false
+          additionalProperties: false
+          description: 'Due date of each request. Elements can have their own due dates relative to it (before-due-date / after-due-date). With `applyToOpenRequests=true`, `lockPortalWhenOverdue` also changes the requests already sent.'
+          example:
+            type: after-request
+            offsetDays: 14
+            lockPortalWhenOverdue: false
+        labels:
+          type: object
+          properties:
+            name:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{contact_company} - {request_name}'
+              additionalProperties: false
+              description: 'Name of each request in your list.'
+              example:
+                enabled: true
+                template: '{contact_company} - {request_name}'
+            subtitle:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use the template (true) or the default name (false).'
+                template:
+                  type: string
+                  maxLength: 500
+                  description: 'Name with merge variables, for example {contact_last_name} or {request_name}.'
+                  example: '{contact_email}'
+              additionalProperties: false
+              description: 'Subtitle of each request in your list.'
+              example:
+                enabled: true
+                template: '{contact_email}'
+          additionalProperties: false
+          description: 'Names and subtitles of the requests sent from this campaign.'
+          example:
+            name:
+              enabled: true
+              template: '{contact_company} - {request_name}'
+        dataFields:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Ask for request data fields when a request is created.'
+            fields:
+              type: array
+              items:
+                type: object
+                properties:
+                  variable:
+                    type: string
+                    maxLength: 100
+                    description: 'Request data field variable (choices.requestDataFields).'
+                    example: contract_number
+                  mandatory:
+                    type: boolean
+                    description: 'Must be filled to create the request.'
+                    default: false
+                    example: false
+                  type:
+                    type: string
+                    enum: [text, number, phone, address, dropdown]
+                    description: 'Input type.'
+                    default: text
+                    example: text
+                  options:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                          maxLength: 64
+                          description: 'Option id. Leave out for a new option.'
+                        label:
+                          type: string
+                          maxLength: 200
+                          minLength: 1
+                          description: 'Label shown in the list.'
+                          example: Gold
+                        value:
+                          type: string
+                          maxLength: 200
+                          minLength: 1
+                          description: 'Value saved in the data field.'
+                          example: gold
+                      required: [label, value]
+                      additionalProperties: false
+                    maxItems: 200
+                    description: 'Type "dropdown": the choices.'
+                required: [variable]
+                additionalProperties: false
+              maxItems: 100
+              description: 'The data fields asked, in order. The whole list is replaced when you send it.'
+          additionalProperties: false
+          description: 'Request data fields filled when a request is created (in the app, the API or from the shareable link).'
+          example:
+            enabled: true
+            fields:
+              - variable: contract_number
+                mandatory: true
+                type: text
+        paths:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Uses the folder path and nickname set on each documents element (element properties "path" and "nickname") to organise downloads and rename files.'
+          example:
+            enabled: true
+        delayedStart:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Requests can be created without starting; reminders and emails begin once they are started.'
+          example:
+            enabled: true
+        magicSync:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Turns the block on (true) or off (false).'
+          additionalProperties: false
+          description: 'Reuses documents between requests of the same contact: documents elements with the same code (element property "magicSyncCode") share their files.'
+          example:
+            enabled: true
+      additionalProperties: false
+      description: 'Request settings: How requests are created, scheduled, named and filled.'
+    CampaignSettingsCommunication:
+      type: object
+      properties:
+        emailSender:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Use the sender below instead of the default sender.'
+            from:
+              type: string
+              maxLength: 64
+              description: 'Who emails come from: "request-creator", "campaign-creator", or a team member id (choices.members).'
+              default: request-creator
+              example: campaign-creator
+            preferAssignee:
+              type: boolean
+              description: 'When an element is assigned, send its emails from the assignee.'
+              example: false
+            applyToManualSends:
+              type: boolean
+              description: 'Also use this sender when a team member sends a message by hand.'
+              example: false
+          additionalProperties: false
+          description: 'The "from" of emails sent to contacts.'
+          example:
+            enabled: true
+            from: campaign-creator
+        emailTemplates:
+          type: object
+          properties:
+            approved:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Sent when the request is approved.'
+            rejected:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Sent when an element is rejected.'
+            reopened:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Sent when the request is reopened.'
+            confirmationWithoutApproval:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Submission confirmation when the campaign has no approval step.'
+            confirmationWithApproval:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Submission confirmation when the submission waits for approval.'
+            finalRejection:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Sent when the request is rejected for good.'
+            newElement:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Sent when an element is added to a request already sent.'
+            signedCopy:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Sends the signed copy after an e-signature.'
+            verificationCode:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send this text (true) instead of the default email of your branding (false).'
+                subject:
+                  type: string
+                  nullable: true
+                  maxLength: 300
+                  description: 'Subject, with merge variables.'
+                body:
+                  type: string
+                  nullable: true
+                  maxLength: 50000
+                  description: 'Body (HTML), with merge variables.'
+              additionalProperties: false
+              description: 'Carries the portal verification code (portal.passwordProtection).'
+          additionalProperties: false
+          description: 'Campaign versions of the emails sent to contacts. Templates you do not customize use the default of your branding.'
+          example:
+            approved:
+              enabled: true
+              subject: 'All set, {contact_first_name}'
+              body: '<p>Everything is approved.</p>'
+        sms:
+          type: object
+          properties:
+            enabled:
+              type: boolean
+              description: 'Text contacts instead of emailing them for the events below. Uses SMS credits; turning it on needs confirm.'
+            onReopen:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send a text for this event.'
+                message:
+                  type: string
+                  nullable: true
+                  maxLength: 600
+                  description: 'Text of the message, with merge variables.'
+              additionalProperties: false
+              description: 'The request is reopened.'
+            onRejection:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send a text for this event.'
+                message:
+                  type: string
+                  nullable: true
+                  maxLength: 600
+                  description: 'Text of the message, with merge variables.'
+              additionalProperties: false
+              description: 'An element is rejected.'
+            onApproval:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Send a text for this event.'
+                message:
+                  type: string
+                  nullable: true
+                  maxLength: 600
+                  description: 'Text of the message, with merge variables.'
+              additionalProperties: false
+              description: 'The request is approved.'
+          additionalProperties: false
+          description: 'Text messages to contacts when their request is reopened, rejected or approved. Turning it on or changing it needs `confirm` with `communication.sms`.'
+          example:
+            enabled: true
+            onRejection:
+              enabled: true
+              message: 'Hi {contact_first_name}, a document needs another look: {request_link}'
+      additionalProperties: false
+      description: 'Communication settings: Who emails come from, their text, and text messages to contacts.'
+    CampaignSettings:
+      type: object
+      description: 'The settings of a campaign, grouped like its settings page. `GET` returns every block; `PATCH` (and `settings` in `POST /campaigns` and `/changes`) takes the same shape with only what changes.'
+      properties:
+        general:
+          $ref: '#/components/schemas/CampaignSettingsGeneral'
+        access:
+          $ref: '#/components/schemas/CampaignSettingsAccess'
+        ai:
+          $ref: '#/components/schemas/CampaignSettingsAI'
+        integrations:
+          $ref: '#/components/schemas/CampaignSettingsIntegrations'
+        export:
+          $ref: '#/components/schemas/CampaignSettingsExport'
+        approval:
+          $ref: '#/components/schemas/CampaignSettingsApproval'
+        notifications:
+          $ref: '#/components/schemas/CampaignSettingsNotifications'
+        portal:
+          $ref: '#/components/schemas/CampaignSettingsPortal'
+        requests:
+          $ref: '#/components/schemas/CampaignSettingsRequests'
+        communication:
+          $ref: '#/components/schemas/CampaignSettingsCommunication'
+      additionalProperties: false
+    CampaignSettingsChoices:
+      type: object
+      description: 'The values campaign settings point at, for your team. Only the parts asked with `include` are returned (every part by default). Only connected services are listed and no secret is returned.'
+      properties:
+        members:
+          type: array
+          description: 'Active members of your team, for `access.members` and the notification recipients.'
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              email:
+                type: string
+                nullable: true
+        userGroups:
+          type: array
+          description: 'User groups of your team, for the notification recipients.'
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+        statuses:
+          type: array
+          description: 'Statuses usable in `approval.autoArchive` and `integrations.crmStatusSync` (see `usableIn`). For a custom status, autoArchive uses the `variable` and crmStatusSync uses the `id`.'
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              name:
+                type: string
+              variable:
+                type: string
+                description: 'Custom statuses only.'
+              builtIn:
+                type: boolean
+              behavesLike:
+                type: string
+                description: 'Custom statuses only: the built-in status it behaves like on the portal.'
+                nullable: true
+              usableIn:
+                type: array
+                items:
+                  type: string
+                  enum: [autoArchive, crmStatusSync]
+        cloudServices:
+          type: array
+          description: 'Cloud storage connected to your account, for `integrations.cloudStorage`. Browse their folders with `GET /campaigns/{campaignId}/settings/choices/cloud-folders`.'
+          items:
+            type: object
+            properties:
+              service:
+                type: string
+                enum: [box, dropbox, google-drive, onedrive, sharepoint]
+              name:
+                type: string
+              connected:
+                type: boolean
+                description: '`false` when the service must be reconnected in the account settings.'
+              drives:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                    name:
+                      type: string
+        crms:
+          type: array
+          description: 'Connected CRMs, for `integrations.crmSync` and `integrations.crmStatusSync`.'
+          items:
+            type: object
+            properties:
+              crm:
+                type: string
+                enum: [hubspot, pipedrive]
+              name:
+                type: string
+              properties:
+                type: array
+                description: 'Writable CRM properties. Use `id` as the property of a crmSync mapping, and an option `value` as the `optionId` of a value mapping.'
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      example: hs_contacts_jobtitle
+                    name:
+                      type: string
+                    object:
+                      type: string
+                    type:
+                      type: string
+                    options:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          value:
+                            type: string
+                          label:
+                            type: string
+              pipelines:
+                type: object
+                description: 'Pipelines and their stages, for crmStatusSync (tickets and projects for HubSpot only).'
+                properties:
+                  deals:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        label:
+                          type: string
+                        stages:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                              label:
+                                type: string
+                  tickets:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        label:
+                          type: string
+                        stages:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                              label:
+                                type: string
+                  projects:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: string
+                        label:
+                          type: string
+                        stages:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              id:
+                                type: string
+                              label:
+                                type: string
+              fieldTypes:
+                type: object
+                description: 'For each campaign field type, the CRM property types it can be mapped to.'
+                additionalProperties:
+                  type: array
+                  items:
+                    type: string
+              listPropertyTypes:
+                type: array
+                description: 'CRM property types that hold a list of options.'
+                items:
+                  type: string
+        slackChannels:
+          type: array
+          description: 'Slack channels connected to your account, for `notifications.slack`. The token and the webhook URL are never returned.'
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              channel:
+                type: string
+                nullable: true
+              workspace:
+                type: string
+                nullable: true
+        requestDataFields:
+          type: array
+          description: 'Request data fields of your team, for `requests.dataFields` and the AI extraction fields of documents elements.'
+          items:
+            type: object
+            properties:
+              variable:
+                type: string
+              name:
+                type: string
+              type:
+                type: string
+                nullable: true
+        contactFields:
+          type: array
+          description: 'Contact custom fields of your team.'
+          items:
+            type: object
+            properties:
+              variable:
+                type: string
+              name:
+                type: string
+              type:
+                type: string
+                nullable: true
+        contactTags:
+          type: array
+          description: 'Contact tags used in your team, for `requests.recurring.recipientTags`.'
+          items:
+            type: string
+    SettingsChange:
+      type: object
+      description: 'One setting value that changes.'
+      properties:
+        path:
+          type: string
+          example: settings.portal.discussions.enabled
+        before:
+          description: 'The value before the change.'
+          example: false
+        after:
+          description: 'The value after the change.'
+          example: true
     CreateContact:
       type: object
       required:
@@ -4772,6 +7502,23 @@ components:
           type: string
           format: date-time
   responses:
+    BuilderError:
+      description: The request was refused. `code` is one of `validation_failed`, `referenced_by_logic`, `confirm_clear_required`, `confirmation_required` (settings that need `confirm`), `forbidden` (403, a right is missing), `revision_conflict` (409), `preview_required` (428), `invalid_state`, `quota_exceeded`, `not_connected` and `reconnect_needed` (a cloud service), `cloud_error` (502) and others. `details` lists every problem with its `path` and a `code` such as `required`, `invalid_value`, `not_applicable` (a property used on a type it does not apply to), `not_available` (a feature your plan or account does not have), `unknown_member`, `unknown_group`, `unknown_placeholder` (an assignee that does not exist), `unknown_reference` (an id that does not exist, such as a status, a CRM property or a Slack channel) or `invalid_for_action`.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: integer
+              code:
+                type: string
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BuilderProblem'
     PlaceholderLocked:
       description: Conflict -- The placeholder is used by a signer whose e-signature envelope has already been created. It can no longer be changed.
       content:
