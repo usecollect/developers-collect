@@ -3457,7 +3457,40 @@ paths:
       operationId: get-builder-reference
       summary: Get the builder reference
       description: |
-        Returns everything needed to write valid changes: the element types with their allowed properties, the conditional logic sources, operators, actions and guardrails, the campaign settings keys with their types, the change operations, and the settings sections that can be edited with your rights.
+        The reference is self-documenting and is generated from the same specifications that validate your requests, so what it says is exactly what is accepted. Start with no parameter, then drill down.
+
+        - **No parameter**: an overview with what the API does, how to start, the sections, the element types (with their property names) and the recipes.
+        - `section=elements&type=<type>`: every property of one element type (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) with a description, accepted values and what each means, defaults, format, which field types it applies to, constraints between properties and an example. This is where you learn the due date types (`no`, `fixed`, `after-request`, `before-due-date`, `after-due-date`), assignment (`members`, `memberGroups`, `contactPlaceholders`) and the form field settings. `section=elements` alone lists the types and the field types.
+        - `section=recipes` lists tested, complete request bodies for common tasks; add `recipe=<id>` for one (create a campaign, due dates, assign, form fields, conditional logic, e-signature, AI review, the preview then apply loop).
+        - `section=conventions`: ids and `ref`/`@ref`, dates, HTML, merge rules, the preview/apply flow and the error format.
+        - `section=logic`: conditional logic sources, operators per field type and actions.
+        - `section=campaignSettings`: every campaign setting with what it does.
+        - `section=settingsSections`: the team and user settings pages, with their properties and what you may change.
+        - `section=changes`: the operations accepted by the changes endpoint and their limits.
+        - `section=lookups`: where to get each id you need (members, user groups, placeholders, options, logic versions).
+
+        Not everything the app can do is available yet (for example creating contact placeholders, uploading a video, placing signature fields). The reference states these limits where they apply.
+      parameters:
+        - name: section
+          in: query
+          required: false
+          description: Part of the reference to return. Omit for the overview.
+          schema:
+            type: string
+            enum: [conventions, elements, logic, campaignSettings, settingsSections, changes, recipes, lookups]
+        - name: type
+          in: query
+          required: false
+          description: With `section=elements`, return this element type in full.
+          schema:
+            type: string
+            enum: [text, docs, form, tasks, page, section, sign, video]
+        - name: recipe
+          in: query
+          required: false
+          description: With `section=recipes`, return this recipe.
+          schema:
+            type: string
       responses:
         '200':
           description: The builder reference.
@@ -3467,20 +3500,7 @@ paths:
                 type: object
                 properties:
                   data:
-                    type: object
-                    properties:
-                      elements:
-                        type: object
-                      logic:
-                        type: object
-                      campaignSettings:
-                        type: object
-                      settingsSections:
-                        type: array
-                        items:
-                          type: object
-                      changes:
-                        type: object
+                    description: An object (overview, one element type, conventions, one recipe) or an array (recipes list, lookups, campaign settings, settings sections), depending on the requested section.
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -5658,7 +5678,7 @@ components:
           format: date-time
   responses:
     BuilderError:
-      description: The request was refused. `code` is one of `validation_failed`, `referenced_by_logic`, `confirm_clear_required`, `confirmation_required`, `revision_conflict` (409), `preview_required` (428), `invalid_state`, `quota_exceeded`, `read_only` and others. `details` lists every problem with its `path`.
+      description: The request was refused. `code` is one of `validation_failed`, `referenced_by_logic`, `confirm_clear_required`, `confirmation_required`, `revision_conflict` (409), `preview_required` (428), `invalid_state`, `quota_exceeded`, `read_only` and others. `details` lists every problem with its `path` and a `code` such as `required`, `invalid_value`, `not_applicable` (a property used on a type it does not apply to), `unknown_member`, `unknown_group`, `unknown_placeholder` (an assignee that does not exist) or `invalid_for_action`.
       content:
         application/json:
           schema:
