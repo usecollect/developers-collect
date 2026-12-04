@@ -20,6 +20,12 @@ tags:
   - name: Requests
   - name: Elements
   - name: Contacts
+  - name: Campaign builder
+    description: |
+      Create campaigns and change everything inside them (documents, forms and fields, tasks, text blocks, pages, sections, signatures, videos, conditional logic and settings) with one generic `changes` endpoint. Every change can be previewed with `dryRun`, is checked against a `baseRevision`, and follows the rights and plan limits of the connected user.
+  - name: Settings
+    description: |
+      Read and update the settings pages through one registry: general, AI, notifications, custom statuses, email templates and contact fields. Team and members are read only.
   - name: Webhooks
     description: |
       You can configure webhook endpoints via the API to be notified about events that happen in your Collect account.
@@ -272,6 +278,47 @@ paths:
           $ref: '#/components/responses/500'
         '503':
           $ref: '#/components/responses/503'
+    post:
+      tags:
+        - Campaign builder
+      operationId: create-campaign
+      summary: Create a campaign
+      description: |
+        Creates a campaign as a **draft** (never published, nothing is sent). Start from scratch with `elements`, optional `logic` and `settings`, or duplicate another campaign with `fromCampaignId`.
+        Use `ref` on new elements, fields, tasks and options and `@ref` wherever an id is expected (in logic rules for example). Call `GET /builder/reference` for the allowed properties of each element type.
+
+        Send `dryRun: true` to validate and preview without saving. The preview returns a `previewToken` that can be sent when applying the same payload. Publish the draft with `POST /campaigns/{campaignId}/status`.
+
+        Requires the same rights as creating a campaign in the app. Plan quotas apply.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCampaignBody'
+      responses:
+        '201':
+          description: The campaign was created as a draft (or, with `dryRun`, the preview is returned with status 200).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+        '428':
+          $ref: '#/components/responses/BuilderError'
   '/campaigns/{campaignId}':
     get:
       tags:
@@ -3403,8 +3450,617 @@ paths:
           $ref: '#/components/responses/500'
         '503':
           $ref: '#/components/responses/503'
+  /builder/reference:
+    get:
+      tags:
+        - Campaign builder
+      operationId: get-builder-reference
+      summary: Get the builder reference
+      description: |
+        Returns everything needed to write valid changes: the element types with their allowed properties, the conditional logic sources, operators, actions and guardrails, the campaign settings keys with their types, the change operations, and the settings sections that can be edited with your rights.
+      responses:
+        '200':
+          description: The builder reference.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      elements:
+                        type: object
+                      logic:
+                        type: object
+                      campaignSettings:
+                        type: object
+                      settingsSections:
+                        type: array
+                        items:
+                          type: object
+                      changes:
+                        type: object
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/definition:
+    get:
+      tags:
+        - Campaign builder
+      operationId: get-campaign-definition
+      summary: Get a campaign definition
+      description: |
+        Returns the editable definition of a campaign: settings, elements (with fields and tasks), the conditional logic and its `revision`. Pass the revision back as `baseRevision` when you change the campaign.
+
+        Logic can be large. Filter the rules with `target`, `source`, `action` or `ruleId` and page through them with `offset` and `limit`. Each rule comes with a plain-language explanation unless `explain=false`.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: include
+          in: query
+          description: Comma-separated parts to return, among `settings`, `elements`, `logic` and `messages`. Default is `settings,elements,logic`.
+          schema:
+            type: string
+        - name: detail
+          in: query
+          description: '`summary` returns a compact element list.'
+          schema:
+            type: string
+            enum: [full, summary]
+        - name: target
+          in: query
+          description: Only the rules that target this element, field or task id.
+          schema:
+            type: string
+        - name: source
+          in: query
+          description: Only the rules with a condition on this source, for example `item:<id>`.
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: Only the rules with this action.
+          schema:
+            type: string
+        - name: ruleId
+          in: query
+          description: Only this rule.
+          schema:
+            type: string
+        - name: explain
+          in: query
+          schema:
+            type: boolean
+            default: true
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          description: Maximum number of rules (default 200, maximum 1000).
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The campaign definition.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CampaignDefinition'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/changes:
+    post:
+      tags:
+        - Campaign builder
+      operationId: change-campaign
+      summary: Change a campaign
+      description: |
+        Applies an ordered list of operations to a campaign atomically, plus optional settings. This one endpoint adds, updates, moves and removes elements (documents, forms, fields, tasks, text blocks, pages, sections, signatures, videos) and options, and edits the conditional logic with `setLogic` and `restoreLogic`.
+
+        **Safety**
+        - `baseRevision` must be the current revision, otherwise the call fails with `409 revision_conflict`.
+        - `dryRun: true` validates and returns the summary, the impact and a `previewToken` without saving anything.
+        - Element and field types cannot be changed after creation.
+        - Removing something that conditional logic references fails with `referenced_by_logic`, unless `cascadeLogic` is `true`.
+        - Logic can only reference elements, fields and tasks that exist after the change. Cycles, unknown ids, invalid values and send-time actions on answers are rejected, each with the path of the problem.
+        - Every logic change creates a version in the logic history (marked as made through the API).
+        - Rights follow the app: the connected user must be able to edit the campaign and its plan must allow the feature.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeCampaignBody'
+      responses:
+        '200':
+          description: The changes were applied (or previewed with `dryRun`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+        '428':
+          $ref: '#/components/responses/BuilderError'
+  /campaigns/{campaignId}/status:
+    post:
+      tags:
+        - Campaign builder
+      operationId: set-campaign-status
+      summary: Publish, archive or unarchive a campaign
+      description: 'Publishes a draft, or archives / unarchives a campaign. Archiving archives its requests and requires `confirm: true`.'
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action]
+              properties:
+                action:
+                  type: string
+                  enum: [publish, archive, unarchive]
+                confirm:
+                  type: boolean
+                  description: Required to archive.
+      responses:
+        '200':
+          description: The new status.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      status:
+                        type: string
+                      action:
+                        type: string
+                      requestsAffected:
+                        type: integer
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/logic/versions:
+    get:
+      tags:
+        - Campaign builder
+      operationId: list-logic-versions
+      summary: List the logic versions of a campaign
+      description: Lists the saved versions of the conditional logic, newest first, with who saved them, when, through which channel (`app`, `api` or `mcp`) and the optional note.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 50
+            maximum: 200
+      responses:
+        '200':
+          description: The versions.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LogicVersion'
+                  total:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /campaigns/{campaignId}/logic/versions/{versionId}:
+    get:
+      tags:
+        - Campaign builder
+      operationId: get-logic-version
+      summary: Get one logic version
+      description: Returns the full logic of a version in the same format as the definition. Restore it with the `restoreLogic` operation.
+      parameters:
+        - $ref: '#/components/parameters/BuilderCampaignId'
+        - name: versionId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The version and its logic.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LogicVersion'
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /settings:
+    get:
+      tags:
+        - Settings
+      operationId: list-settings-sections
+      summary: List the settings sections
+      description: |
+        Lists the settings sections (general, ai, notifications, customStatuses, emailTemplates, contactFields, team, members) with their kind (`object` or `list`), whether the connected user can change them, and how (API and MCP, API only, or read only).
+      responses:
+        '200':
+          description: The sections.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /settings/{section}:
+    get:
+      tags:
+        - Settings
+      operationId: get-settings-section
+      summary: Read a settings section
+      description: Reads the values of an `object` section, or the items of a `list` section.
+      parameters:
+        - $ref: '#/components/parameters/SettingsSection'
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The section.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    description: An object, or an array for list sections.
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+    patch:
+      tags:
+        - Settings
+      operationId: update-settings-section
+      summary: Update a settings section
+      description: |
+        Changes the given values of an `object` section; keys you leave out are untouched. Values are validated against the section registry and written through the same code as the settings pages, so the same rights, plan checks and side effects apply. Sections that are read only cannot be changed, and the AI MCP switch can only be changed through the API.
+      parameters:
+        - $ref: '#/components/parameters/SettingsSection'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: The section after the change; `changed` lists the keys that changed.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                  changed:
+                    type: array
+                    items:
+                      type: string
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /settings/{section}/items:
+    get:
+      tags:
+        - Settings
+      operationId: list-settings-items
+      summary: List the items of a list section
+      parameters:
+        - $ref: '#/components/parameters/SettingsSection'
+        - name: offset
+          in: query
+          schema:
+            type: integer
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: The items.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                  total:
+                    type: integer
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+    post:
+      tags:
+        - Settings
+      operationId: create-settings-item
+      summary: Create an item in a list section
+      description: Creates a custom status, an email template or a contact field.
+      parameters:
+        - $ref: '#/components/parameters/SettingsSection'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '201':
+          description: The created item.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+  /settings/{section}/items/{itemId}:
+    patch:
+      tags:
+        - Settings
+      operationId: update-settings-item
+      summary: Update an item of a list section
+      parameters:
+        - $ref: '#/components/parameters/SettingsSection'
+        - $ref: '#/components/parameters/SettingsItemId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          description: The updated item.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
+    delete:
+      tags:
+        - Settings
+      operationId: delete-settings-item
+      summary: Delete an item of a list section
+      parameters:
+        - $ref: '#/components/parameters/SettingsSection'
+        - $ref: '#/components/parameters/SettingsItemId'
+      responses:
+        '200':
+          description: The item was deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      deleted:
+                        type: boolean
+        '400':
+          $ref: '#/components/responses/BuilderError'
+        '401':
+          $ref: '#/components/responses/401'
+        '403':
+          $ref: '#/components/responses/403'
+        '404':
+          $ref: '#/components/responses/404'
+        '409':
+          $ref: '#/components/responses/BuilderError'
+        '429':
+          $ref: '#/components/responses/429'
+        '500':
+          $ref: '#/components/responses/500'
 components:
   parameters:
+    BuilderCampaignId:
+      name: campaignId
+      in: path
+      required: true
+      description: The ID of the campaign.
+      schema:
+        type: string
+    SettingsSection:
+      name: section
+      in: path
+      required: true
+      description: The settings section (see `GET /settings`).
+      schema:
+        type: string
+    SettingsItemId:
+      name: itemId
+      in: path
+      required: true
+      description: The ID of the item.
+      schema:
+        type: string
     PlaceholderRequestId:
       name: requestId
       in: path
@@ -3420,6 +4076,235 @@ components:
       schema:
         type: string
   schemas:
+    BuilderProblem:
+      type: object
+      properties:
+        level:
+          type: string
+          enum: [error, warning]
+        code:
+          type: string
+          example: unknown_target
+        path:
+          type: string
+          example: operations[0].rules[2].targets[0]
+        message:
+          type: string
+    CreateCampaignBody:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        fromCampaignId:
+          type: string
+          description: Duplicate this campaign instead of starting empty.
+        elements:
+          type: array
+          description: Elements to create. Each has a `type` (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) and the properties listed by `GET /builder/reference`. Forms contain `fields`, tasks elements contain `tasks`.
+          items:
+            type: object
+        logic:
+          $ref: '#/components/schemas/Logic'
+        settings:
+          type: object
+          description: Campaign settings, flat dotted keys (`portal.discussions`) or nested objects.
+        note:
+          type: string
+        dryRun:
+          type: boolean
+        previewToken:
+          type: string
+    ChangeCampaignBody:
+      type: object
+      properties:
+        baseRevision:
+          type: string
+          description: The `revision` you read. The call fails with `409 revision_conflict` if the campaign changed since.
+        dryRun:
+          type: boolean
+          description: Validate and preview only; nothing is saved.
+        previewToken:
+          type: string
+          description: Token returned by the preview of the same payload. Optional through the API, required through the MCP.
+        note:
+          type: string
+        cascadeLogic:
+          type: boolean
+          description: When removing elements, also remove the rules and conditions that reference them.
+        applyToOpenRequests:
+          type: boolean
+          description: Also apply the change to requests already sent from the campaign.
+        settings:
+          type: object
+        operations:
+          type: array
+          items:
+            $ref: '#/components/schemas/ChangeOperation'
+    ChangeOperation:
+      type: object
+      required: [op]
+      description: |
+        One change. `add` creates an element, field, task or option (`ref` names it for later use as `@ref`), `update` changes it with `set` (nested objects are merged one level deep, arrays are replaced, fields and tasks are merged by id), `move` reorders, `remove` deletes. `setLogic` (`mode` `replace` or `patch`, with `rules`, `removeRules`, `defaultHide`, `defaultNotRequested`, `confirmClear`) and `restoreLogic` (`versionId`) change the conditional logic; only one logic operation is allowed per call.
+      properties:
+        op:
+          type: string
+          enum: [add, update, move, remove, setLogic, restoreLogic]
+      additionalProperties: true
+    Logic:
+      type: object
+      properties:
+        defaultHide:
+          type: array
+          description: Ids hidden until a rule shows them.
+          items:
+            type: string
+        defaultNotRequested:
+          type: array
+          description: Ids not requested until a rule requests them.
+          items:
+            type: string
+        rules:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogicRule'
+    LogicRule:
+      type: object
+      required: [conditions, action, targets]
+      properties:
+        id:
+          type: string
+        match:
+          type: string
+          enum: [all, any]
+          default: all
+        conditions:
+          type: array
+          items:
+            $ref: '#/components/schemas/LogicCondition'
+        action:
+          type: string
+          enum: [show, hide, request, dontRequest, triggerSignature, refreshMergeFields]
+        targets:
+          type: array
+          description: Ids of existing elements, fields or tasks (or `@ref` when creating them in the same call).
+          items:
+            type: string
+        explanation:
+          type: string
+          readOnly: true
+    LogicCondition:
+      type: object
+      required: [source, operator]
+      properties:
+        id:
+          type: string
+        source:
+          type: string
+          description: '`item:<id>`, `contact:<property>`, `contactField:<variable>`, `requestData:<variable>`, `request:status`, `hubspot:<object>.<property>` or `pipedrive:<object>.<property>`.'
+        operator:
+          type: string
+          description: Allowed operators depend on the type of the source, see `GET /builder/reference`.
+        value:
+          type: string
+          description: For choice fields this is the option id. Dates are `MM-DD-YYYY`.
+        values:
+          type: array
+          items:
+            type: string
+    CampaignDefinition:
+      type: object
+      properties:
+        data:
+          type: object
+          properties:
+            id:
+              type: string
+            name:
+              type: string
+            status:
+              type: string
+            revision:
+              type: string
+              example: r_3f9c2a1b7d4e5a60
+            settings:
+              type: object
+            elements:
+              type: array
+              items:
+                type: object
+            logic:
+              allOf:
+                - $ref: '#/components/schemas/Logic'
+                - type: object
+                  properties:
+                    ruleCount:
+                      type: integer
+            openRequests:
+              type: integer
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
+    LogicVersion:
+      type: object
+      properties:
+        id:
+          type: string
+        savedAt:
+          type: string
+          format: date-time
+        savedBy:
+          type: string
+        source:
+          type: string
+          enum: [app, api, mcp, unknown]
+        note:
+          type: string
+        ruleCount:
+          type: integer
+        rules:
+          type: array
+          description: Only when a single version is requested.
+          items:
+            $ref: '#/components/schemas/LogicRule'
+    BuilderResult:
+      type: object
+      description: Result of a creation or a change. With `dryRun` the preview fields are returned and nothing is saved.
+      properties:
+        dryRun:
+          type: boolean
+        applied:
+          type: boolean
+        id:
+          type: string
+        status:
+          type: string
+        revision:
+          type: string
+        previousRevision:
+          type: string
+        previewToken:
+          type: string
+        previewExpiresInSeconds:
+          type: integer
+        summary:
+          type: array
+          items:
+            type: object
+        impact:
+          type: object
+        refs:
+          type: object
+          description: Maps each `ref` you used to the id it received. A preview and the apply that follows give the same ids.
+          additionalProperties:
+            type: string
+        warnings:
+          type: array
+          items:
+            $ref: '#/components/schemas/BuilderProblem'
     CreateContact:
       type: object
       required:
@@ -4772,6 +5657,23 @@ components:
           type: string
           format: date-time
   responses:
+    BuilderError:
+      description: The request was refused. `code` is one of `validation_failed`, `referenced_by_logic`, `confirm_clear_required`, `confirmation_required`, `revision_conflict` (409), `preview_required` (428), `invalid_state`, `quota_exceeded`, `read_only` and others. `details` lists every problem with its `path`.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: integer
+              code:
+                type: string
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BuilderProblem'
     PlaceholderLocked:
       description: Conflict -- The placeholder is used by a signer whose e-signature envelope has already been created. It can no longer be changed.
       content:
