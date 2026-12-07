@@ -4791,7 +4791,7 @@ components:
                       id:
                         type: string
                         maxLength: 64
-                        description: 'Criterion id. Leave out for a new criterion.'
+                        description: 'Criterion id. Leave out for a new criterion; keep it to change an existing one.'
                       name:
                         type: string
                         maxLength: 300
@@ -4817,9 +4817,10 @@ components:
                             type: boolean
                             description: 'Let a reviewer override a failed AI result.'
                         additionalProperties: false
+                    required: [name, type]
                     additionalProperties: false
                   maxItems: 50
-                  description: 'The checklist (up to 50 criteria).'
+                  description: 'The checklist (up to 50 criteria). Changing it replaces the whole list: send every criterion in full, with the id of the ones you keep.'
               additionalProperties: false
               description: 'Settings of mode "smartCriteria".'
             rejectionReason:
@@ -5301,7 +5302,7 @@ components:
                       id:
                         type: string
                         maxLength: 64
-                        description: 'Criterion id. Leave out for a new criterion.'
+                        description: 'Criterion id. Leave out for a new criterion; keep it to change an existing one.'
                       name:
                         type: string
                         maxLength: 300
@@ -5327,9 +5328,10 @@ components:
                             type: boolean
                             description: 'Let a reviewer override a failed AI result.'
                         additionalProperties: false
+                    required: [name, type]
                     additionalProperties: false
                   maxItems: 50
-                  description: 'The checklist (up to 50 criteria).'
+                  description: 'The checklist (up to 50 criteria). Changing it replaces the whole list: send every criterion in full, with the id of the ones you keep.'
               additionalProperties: false
               description: 'Settings of mode "smartCriteria".'
             rejectionReason:
@@ -5924,7 +5926,7 @@ components:
                       id:
                         type: string
                         maxLength: 64
-                        description: 'Criterion id. Leave out for a new criterion.'
+                        description: 'Criterion id. Leave out for a new criterion; keep it to change an existing one.'
                       name:
                         type: string
                         maxLength: 300
@@ -5950,9 +5952,10 @@ components:
                             type: boolean
                             description: 'Let a reviewer override a failed AI result.'
                         additionalProperties: false
+                    required: [name, type]
                     additionalProperties: false
                   maxItems: 50
-                  description: 'The checklist (up to 50 criteria).'
+                  description: 'The checklist (up to 50 criteria). Changing it replaces the whole list: send every criterion in full, with the id of the ones you keep.'
               additionalProperties: false
               description: 'Settings of mode "smartCriteria".'
             rejectionReason:
