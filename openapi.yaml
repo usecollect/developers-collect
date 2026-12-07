@@ -3469,7 +3469,7 @@ paths:
 
         - **No parameter**: an overview with what the API does, how to start, the sections, the element types (with their property names) and the recipes.
         - `section=elements&type=<type>`: every property of one element type (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) with a description, accepted values and what each means, defaults, format, which field types it applies to, constraints between properties and an example. This is where you learn the due date types (`no`, `fixed`, `after-request`, `before-due-date`, `after-due-date`), assignment (`members`, `memberGroups`, `contactPlaceholders`) and the form field settings. `section=elements` alone lists the types and the field types.
-        - `section=recipes` lists tested, complete request bodies for common tasks; add `recipe=<id>` for one (create a campaign, due dates, assign, form fields, conditional logic, e-signature, AI review, campaign settings, team notifications, recurring sends, cloud folder, CRM mapping, the preview then apply loop).
+        - `section=recipes` lists tested, complete request bodies for common tasks; add `recipe=<id>` for one (create a campaign, due dates, assign, form fields, conditional logic, e-signature, AI review, AI extraction, campaign settings, team notifications, recurring sends, cloud folder, CRM mapping, the preview then apply loop).
         - `section=conventions`: ids and `ref`/`@ref`, dates, HTML, merge rules, the preview/apply flow, settings, confirm and the error format.
         - `section=logic`: conditional logic sources, operators per field type and actions.
         - `section=campaignSettings`: the campaign settings categories and their blocks, with the rights they need and which need `confirm`; add `category=<category>` for every property of one category.
@@ -4592,7 +4592,7 @@ components:
                 type: string
                 maxLength: 64
               maxItems: 200
-              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/\<campaignId>/settings/choices?include=members or the list_users tool.'
               example: [wMq2n8d9fXpYtQ5ZK]
             memberGroups:
               type: array
@@ -4730,7 +4730,7 @@ components:
                 type: string
                 maxLength: 64
               maxItems: 200
-              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/\<campaignId>/settings/choices?include=members or the list_users tool.'
               example: [wMq2n8d9fXpYtQ5ZK]
             memberGroups:
               type: array
@@ -5040,7 +5040,7 @@ components:
                     type: string
                     maxLength: 64
                     pattern: '^[A-Za-z0-9_]+$'
-                    description: 'Name of the value: letters, digits and _. Forms can prefill a field with it ({extracted_<variable>}).'
+                    description: 'Name of the value: letters, digits and \_. Forms can prefill a field with it ({extracted\_\<variable>}).'
                     example: passport_number
                   type:
                     type: string
@@ -5240,7 +5240,7 @@ components:
                 type: string
                 maxLength: 64
               maxItems: 200
-              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/\<campaignId>/settings/choices?include=members or the list_users tool.'
               example: [wMq2n8d9fXpYtQ5ZK]
             memberGroups:
               type: array
@@ -5863,7 +5863,7 @@ components:
                 type: string
                 maxLength: 64
               maxItems: 200
-              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/\<campaignId>/settings/choices?include=members or the list_users tool.'
               example: [wMq2n8d9fXpYtQ5ZK]
             memberGroups:
               type: array
@@ -6085,7 +6085,7 @@ components:
                   statusbydefault:
                     type: string
                     enum: [unchecked, checked, disabled, auto-unchecked, auto-checked]
-                    description: 'Initial state of the task checkbox. auto-* = the recipient cannot click it (it changes by logic or by your team). unchecked: Not done yet. checked: Already done. disabled: Greyed out. auto-unchecked: Not done, and not clickable by the recipient. auto-checked: Done, and not clickable by the recipient.'
+                    description: 'Initial state of the task checkbox. auto-\* = the recipient cannot click it (it changes by logic or by your team). unchecked: Not done yet. checked: Already done. disabled: Greyed out. auto-unchecked: Not done, and not clickable by the recipient. auto-checked: Done, and not clickable by the recipient.'
                     default: unchecked
                     example: unchecked
                   duedateType:
@@ -6316,7 +6316,7 @@ components:
                 type: string
                 maxLength: 64
               maxItems: 200
-              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/\<campaignId>/settings/choices?include=members or the list_users tool.'
               example: [wMq2n8d9fXpYtQ5ZK]
             memberGroups:
               type: array
@@ -6481,7 +6481,7 @@ components:
                 type: string
                 maxLength: 64
               maxItems: 200
-              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/\<campaignId>/settings/choices?include=members or the list_users tool.'
               example: [wMq2n8d9fXpYtQ5ZK]
             memberGroups:
               type: array
@@ -6693,7 +6693,7 @@ components:
               type: string
               nullable: true
               maxLength: 500
-              description: 'Destination folder id from GET /campaigns/<id>/settings/choices/cloud-folders ("root" = top level).'
+              description: 'Destination folder id from GET /campaigns/\<id>/settings/choices/cloud-folders ("root" = top level).'
               example: '1AbCdEf'
             folderPath:
               type: array
@@ -6761,12 +6761,12 @@ components:
                   fieldId:
                     type: string
                     maxLength: 100
-                    description: 'Form field id from the definition. Address parts: <fieldId>_country, _region, _postcode, _place, _address; date range parts: <fieldId>_start, _end.'
+                    description: 'Form field id from the definition. Address parts: \<fieldId>\_country, \_region, \_postcode, \_place, \_address; date range parts: \<fieldId>\_start, \_end.'
                     example: F1
                   property:
                     type: string
                     maxLength: 200
-                    description: 'CRM property id from choices.crms[].properties (it names the object: hs_contact_, hs_company_, hs_deal_, hs_ticket_, hs_project_, pipe_contact_, pipe_company_, pipe_deal_).'
+                    description: 'CRM property id from choices.crms[].properties (it names the object: hs_contact\_, hs_company\_, hs_deal\_, hs_ticket\_, hs_project\_, pipe_contact\_, pipe_company\_, pipe_deal\_).'
                     example: hs_contact_firstname
                   options:
                     type: array
@@ -7518,7 +7518,7 @@ components:
               nullable: true
               maxLength: 20
               pattern: '^(?:[1-9]|[12]\d|3[01]|(?:first|last)-(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))$'
-              description: 'Monthly: a day number "1" to "31", or "first-<weekday>" / "last-<weekday>" (for example "first-monday").'
+              description: 'Monthly: a day number "1" to "31", or "first-\<weekday>" / "last-\<weekday>" (for example "first-monday").'
               example: '1'
             time:
               type: string
