@@ -23,6 +23,8 @@ tags:
   - name: Campaign builder
     description: |
       Create campaigns and change everything inside them (documents, forms and fields, tasks, text blocks, pages, sections, signatures, videos, conditional logic and settings) with one generic `changes` endpoint. Every change can be previewed with `dryRun`, is checked against a `baseRevision`, and follows the rights and plan limits of the connected user.
+
+      Every property of every element type is described in its schema: `BuilderElementText`, `BuilderElementDocs`, `BuilderElementForm`, `BuilderElementTasks`, `BuilderElementPage`, `BuilderElementSection`, `BuilderElementSign` and `BuilderElementVideo`. For example, how AI reviews a submission is the `validation` property of documents, form and tasks elements (one instruction, or a checklist of AI and manual criteria), and what AI extracts from uploaded files is the `aiExtraction` property of documents elements. `GET /builder/reference` returns the same descriptions as JSON, with recipes that are tested against the API.
   - name: Campaign settings
     description: |
       Read and change the settings of a campaign, grouped like its settings page: `general`, `access`, `ai`, `integrations`, `export`, `approval`, `notifications`, `portal`, `requests` and `communication`. `GET` returns every value in the shape `PATCH` accepts, and you send only what changes. Every property is described in the `CampaignSettings` schema and in `GET /builder/reference?section=campaignSettings&category=<category>`.
@@ -289,7 +291,7 @@ paths:
       summary: Create a campaign
       description: |
         Creates a campaign as a **draft** (never published, nothing is sent). Start from scratch with `elements`, optional `logic` and `settings`, or duplicate another campaign with `fromCampaignId`.
-        Use `ref` on new elements, fields, tasks and options and `@ref` wherever an id is expected (in logic rules or settings for example). Call `GET /builder/reference` for the allowed properties of each element type.
+        Use `ref` on new elements, fields, tasks and options and `@ref` wherever an id is expected (in logic rules or settings for example). The properties of each element type are in its schema (`BuilderElementDocs`, `BuilderElementForm`...) and in `GET /builder/reference?section=elements`.
 
         `settings` is the same object as `PATCH /campaigns/{campaignId}/settings`. Recurring sends, auto-shred, auto-archive and SMS need their path in `confirm`.
 
@@ -3853,7 +3855,7 @@ paths:
 
         The same object is accepted as `settings` in `POST /campaigns` and `POST /campaigns/{campaignId}/changes`, where `confirm` is a body property. There, settings can point at an element created in the same call with `@ref`.
 
-        Per-document options (renaming template, AI extraction fields, file sorting, Magic Sync code) are properties of the documents element: change them with `POST /campaigns/{campaignId}/changes` (see `GET /builder/reference?section=elements&type=docs`).
+        The `ai` switches turn AI features on; what the AI does is set on each element. The review instruction or criteria are the `validation` property of documents, form and tasks elements. The renaming template, the AI extraction values, file sorting and the Magic Sync code are properties of documents elements (`BuilderElementDocs`). Change them with `POST /campaigns/{campaignId}/changes`.
       parameters:
         - $ref: '#/components/parameters/BuilderCampaignId'
         - $ref: '#/components/parameters/SettingsDryRun'
@@ -4230,9 +4232,9 @@ components:
           description: Duplicate this campaign instead of starting empty.
         elements:
           type: array
-          description: Elements to create. Each has a `type` (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) and the properties listed by `GET /builder/reference`. Forms contain `fields`, tasks elements contain `tasks`.
+          description: Elements to create, in order. Each one has a `type` and the properties of its schema (`BuilderElementDocs`, `BuilderElementForm`...). Forms contain `fields`, tasks elements contain `tasks`. Give a `ref` to a new element, field, task or option to point at it elsewhere in the body as `@<ref>`.
           items:
-            type: object
+            $ref: '#/components/schemas/BuilderElement'
         logic:
           $ref: '#/components/schemas/Logic'
         settings:
@@ -4277,11 +4279,31 @@ components:
       type: object
       required: [op]
       description: |
-        One change. `add` creates an element, field, task or option (`ref` names it for later use as `@ref`), `update` changes it with `set` (nested objects are merged one level deep, arrays are replaced, fields and tasks are merged by id), `move` reorders, `remove` deletes. `setLogic` (`mode` `replace` or `patch`, with `rules`, `removeRules`, `defaultHide`, `defaultNotRequested`, `confirmClear`) and `restoreLogic` (`versionId`) change the conditional logic; only one logic operation is allowed per call.
+        One change. `add` creates an element (`ref` names it for later use as `@ref`). `update` changes properties of an element with `set`: nested objects are merged one level deep and arrays are replaced. `move` reorders elements and `remove` deletes one.
+
+        Fields, tasks and options change through their element. Send the full `fields` or `tasks` list in `set`: entries are matched by `id`, so an entry keeps what you do not resend (a field always needs its `type`), an entry without `id` is new, and an entry you leave out is removed. Rules that use something you remove must change in the same call, or set `cascadeLogic: true`.
+
+        `setLogic` (`mode` `replace` or `patch`, with `rules`, `removeRules`, `defaultHide`, `defaultNotRequested`, `confirmClear`) and `restoreLogic` (`versionId`) change the conditional logic; only one logic operation is allowed per call.
       properties:
         op:
           type: string
           enum: [add, update, move, remove, setLogic, restoreLogic]
+        element:
+          $ref: '#/components/schemas/BuilderElement'
+        position:
+          description: 'With `add`: where the element goes. `start`, `end` (the default), `{"index": 2}`, `{"after": "<id>"}` or `{"before": "<id>"}`; an id can be `@<ref>`.'
+          example: {after: '@passport'}
+        id:
+          type: string
+          description: 'With `update`, `move` and `remove`: the id of the element, or `@<ref>` for one added earlier in the call.'
+        set:
+          type: object
+          additionalProperties: true
+          description: 'With `update`: the properties to change, named and shaped as in the schema of the element type (`BuilderElementDocs`, `BuilderElementForm`...). The type itself cannot change.'
+          example: {validation: {mode: smartCriteria, smartCriteria: {criteria: [{name: 'Not expired', type: ai, prompt: 'The document is not expired.'}]}}}
+        to:
+          description: 'With `move`: the new place, with the same values as `position`.'
+          example: start
       additionalProperties: true
     Logic:
       type: object
@@ -4363,8 +4385,9 @@ components:
               $ref: '#/components/schemas/CampaignSettings'
             elements:
               type: array
+              description: The elements in order, each with its `id` and `position`.
               items:
-                type: object
+                $ref: '#/components/schemas/BuilderElement'
             logic:
               allOf:
                 - $ref: '#/components/schemas/Logic'
@@ -4467,6 +4490,2084 @@ components:
         type: string
         enum: [requests.recurring, approval.autoShred, approval.autoArchive, communication.sms]
       example: [requests.recurring]
+    # BEGIN GENERATED SCHEMAS from usecollect/collect_app (node tests/helpers/builderOpenapi.js <this file>). Do not edit by hand.
+    BuilderElement:
+      description: 'An element of a campaign. `type` decides its properties: see the schema of each type. Writes reject unknown properties. `POST /campaigns` (`elements`) and the `add` operation take the whole element; the `update` operation takes the properties to change in `set`.'
+      oneOf:
+        - $ref: '#/components/schemas/BuilderElementText'
+        - $ref: '#/components/schemas/BuilderElementDocs'
+        - $ref: '#/components/schemas/BuilderElementForm'
+        - $ref: '#/components/schemas/BuilderElementTasks'
+        - $ref: '#/components/schemas/BuilderElementPage'
+        - $ref: '#/components/schemas/BuilderElementSection'
+        - $ref: '#/components/schemas/BuilderElementSign'
+        - $ref: '#/components/schemas/BuilderElementVideo'
+      discriminator:
+        propertyName: type
+        mapping:
+          text: '#/components/schemas/BuilderElementText'
+          docs: '#/components/schemas/BuilderElementDocs'
+          form: '#/components/schemas/BuilderElementForm'
+          tasks: '#/components/schemas/BuilderElementTasks'
+          page: '#/components/schemas/BuilderElementPage'
+          section: '#/components/schemas/BuilderElementSection'
+          sign: '#/components/schemas/BuilderElementSign'
+          video: '#/components/schemas/BuilderElementVideo'
+    BuilderElementText:
+      type: object
+      title: 'Text block'
+      description: 'A block of formatted text (instructions, a welcome message, terms) shown between other elements. The recipient has nothing to do.'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [text]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        descriptionVersion:
+          type: string
+          maxLength: 10
+          description: 'Format of the description. Use "v2" (HTML). Leave out unless you copy an existing element.'
+          example: v2
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+        duedate:
+          type: object
+          properties:
+            duedateType:
+              type: string
+              enum: ['no', fixed, after-request, before-due-date, after-due-date]
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              default: 'no'
+              example: after-request
+            duedateDate:
+              type: string
+              maxLength: 40
+              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              format: date
+              example: '2026-12-31'
+            duedateOffset:
+              type: integer
+              minimum: 1
+              maximum: 3650
+              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              example: 7
+          additionalProperties: false
+          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          example:
+            duedateType: after-request
+            duedateOffset: 7
+        assign:
+          type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              example: [wMq2n8d9fXpYtQ5ZK]
+            memberGroups:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of user groups in charge of this element (groups are managed on the team members page).'
+              example: []
+            contactPlaceholders:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Which contacts of the request are in charge: "main-contact" (the contact the request is sent to), "repetition-contact" (the contact of each repetition of a repeatable section), or the id of a contact placeholder defined on the campaign (see definition.placeholders).'
+              example: [main-contact]
+            visibleOnlyToAssignees:
+              type: boolean
+              description: 'When true, the recipient portal only shows this element to the contacts it is assigned to.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Who is in charge of this element. Each list replaces the previous one; keys you leave out are kept. To clear a list send []. Contacts chosen for a specific sent request cannot be set here: they are picked on the request itself.'
+          example:
+            members: ['<userId>']
+            contactPlaceholders: [main-contact]
+            visibleOnlyToAssignees: true
+        text:
+          type: object
+          properties:
+            text:
+              type: string
+              maxLength: 200000
+              description: 'The content, as HTML (headings, bold, lists, links, images). Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+              example: '<h3>Welcome</h3><p>Please complete the steps below.</p>'
+              format: html
+          additionalProperties: false
+          description: 'The content of the block.'
+          example:
+            text: '<p>Welcome</p>'
+      additionalProperties: false
+      example:
+        type: text
+        ref: welcome
+        name: Welcome
+        text:
+          text: '<p>Welcome! It takes 5 minutes.</p>'
+    BuilderElementDocs:
+      type: object
+      title: 'Documents request'
+      description: 'Asks the recipient to upload one or more files (ID, contract, proof of address). Choose accepted file types, size limits and how the upload is reviewed. Sample files must already be hosted (https URL); uploading them is done in the app.'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [docs]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        descriptionVersion:
+          type: string
+          maxLength: 10
+          description: 'Format of the description. Use "v2" (HTML). Leave out unless you copy an existing element.'
+          example: v2
+        mandatory:
+          type: boolean
+          description: 'The recipient must complete this element before the request can be submitted.'
+          default: 'true for documents requests, false otherwise'
+          example: true
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+        nickname:
+          type: string
+          maxLength: 100
+          description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
+          example: passport
+        duedate:
+          type: object
+          properties:
+            duedateType:
+              type: string
+              enum: ['no', fixed, after-request, before-due-date, after-due-date]
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              default: 'no'
+              example: after-request
+            duedateDate:
+              type: string
+              maxLength: 40
+              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              format: date
+              example: '2026-12-31'
+            duedateOffset:
+              type: integer
+              minimum: 1
+              maximum: 3650
+              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              example: 7
+          additionalProperties: false
+          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          example:
+            duedateType: after-request
+            duedateOffset: 7
+        assign:
+          type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              example: [wMq2n8d9fXpYtQ5ZK]
+            memberGroups:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of user groups in charge of this element (groups are managed on the team members page).'
+              example: []
+            contactPlaceholders:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Which contacts of the request are in charge: "main-contact" (the contact the request is sent to), "repetition-contact" (the contact of each repetition of a repeatable section), or the id of a contact placeholder defined on the campaign (see definition.placeholders).'
+              example: [main-contact]
+            visibleOnlyToAssignees:
+              type: boolean
+              description: 'When true, the recipient portal only shows this element to the contacts it is assigned to.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Who is in charge of this element. Each list replaces the previous one; keys you leave out are kept. To clear a list send []. Contacts chosen for a specific sent request cannot be set here: they are picked on the request itself.'
+          example:
+            members: ['<userId>']
+            contactPlaceholders: [main-contact]
+            visibleOnlyToAssignees: true
+        validation:
+          type: object
+          properties:
+            auto:
+              type: boolean
+              description: 'Legacy flag kept in sync with mode (true for "auto" and "smartCriteria"). Prefer mode.'
+            mode:
+              type: string
+              enum: ['no', auto, smart, smartCriteria]
+              description: 'How the submission is reviewed once the recipient sends it. The AI modes only run when the campaign setting ai.aiValidation is on. no: Manual review by your team. auto: Approved automatically. smart: AI checks the submission against validation.smart.prompt. smartCriteria: A checklist (validation.smartCriteria.criteria) with manual and AI criteria.'
+              example: smart
+            smart:
+              type: object
+              properties:
+                prompt:
+                  type: string
+                  maxLength: 10000
+                  description: 'What the AI must check, in plain language. You can use merge variables such as {contact_first_name}.'
+                  example: 'The document must be a valid passport, not expired, with a visible photo.'
+              additionalProperties: false
+              description: 'Settings of mode "smart".'
+            smartCriteria:
+              type: object
+              properties:
+                criteria:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        maxLength: 64
+                        description: 'Criterion id. Leave out for a new criterion.'
+                      name:
+                        type: string
+                        maxLength: 300
+                        description: 'Short name of the criterion.'
+                        example: 'Not expired'
+                      type:
+                        type: string
+                        enum: [manual, ai]
+                        description: 'manual = a team member ticks it; ai = checked automatically with prompt.'
+                        example: ai
+                      prompt:
+                        type: string
+                        maxLength: 10000
+                        description: 'What the AI checks (type "ai" only).'
+                      advanced:
+                        type: object
+                        properties:
+                          helpText:
+                            type: string
+                            maxLength: 2000
+                            description: 'Explanation shown to the reviewer.'
+                          bypassAIValidation:
+                            type: boolean
+                            description: 'Let a reviewer override a failed AI result.'
+                        additionalProperties: false
+                    additionalProperties: false
+                  maxItems: 50
+                  description: 'The checklist (up to 50 criteria).'
+              additionalProperties: false
+              description: 'Settings of mode "smartCriteria".'
+            rejectionReason:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: ['no', static, ai]
+                  description: 'How the rejection message is written: no = none, static = always the same text, ai = written by AI from text used as prompt.'
+                text:
+                  type: string
+                  maxLength: 10000
+                  description: 'The static message, or the instruction for the AI.'
+              additionalProperties: false
+              description: 'Message sent to the recipient when a submission is rejected.'
+            autoChangeStatusMode:
+              type: string
+              enum: [automatically, manually]
+              description: 'After an AI check: automatically = approve or reject on the result; manually = only give a verdict and let a person decide.'
+              example: automatically
+          additionalProperties: false
+          description: 'How submissions of this element are reviewed (see mode).'
+          example:
+            mode: smart
+            smart:
+              prompt: 'The document must be a valid passport.'
+        path:
+          type: string
+          maxLength: 300
+          description: 'Folder name used to organise downloaded files and in the {item_path} merge variable. Only used when the campaign setting requests.paths is on.'
+          example: Identity
+        docs:
+          type: object
+          properties:
+            maxsize:
+              type: number
+              minimum: 0.1
+              maximum: 100
+              description: 'Largest accepted file, in MB, per file. Leave out for no limit.'
+              example: 10
+            imagesizetype:
+              type: string
+              enum: [open, exact, max, min]
+              description: 'Rule for the pixel size of uploaded images (other files are not checked). open = any size; exact = width x height must match; max = not larger than; min = not smaller than. open: Any size. exact: Width and height must match exactly. max: Not larger than width x height. min: Not smaller than width x height.'
+              default: open
+              example: open
+            imagesizewidth:
+              type: integer
+              minimum: 1
+              maximum: 10000
+              description: 'Width in pixels (required unless imagesizetype is "open").'
+              example: 1200
+            imagesizeheight:
+              type: integer
+              minimum: 1
+              maximum: 10000
+              description: 'Height in pixels (required unless imagesizetype is "open").'
+              example: 800
+            multipleupload:
+              type: boolean
+              description: 'Allow several files in this request (false = a single file).'
+              default: true
+              example: true
+            isSensitiveDoc:
+              type: boolean
+              description: 'Sensitive document: only team members allowed to view sensitive documents can see, download or export the files (needs that right).'
+              default: false
+              example: false
+            extensions:
+              type: array
+              items:
+                type: string
+                enum:
+                  - pdf
+                  - jpg
+                  - jpeg
+                  - png
+                  - gif
+                  - eps
+                  - svg
+                  - ai
+                  - ppt
+                  - pptx
+                  - key
+                  - doc
+                  - docx
+                  - xls
+                  - xlsx
+                  - xlsm
+                  - csv
+                  - txt
+                  - rtf
+                  - mp3
+                  - mp4
+                  - wav
+                  - mpg
+                  - mpeg
+                  - mov
+                  - avi
+                  - zip
+                  - rar
+                  - gzip
+                  - gz
+                  - qbb
+                  - cab
+                  - qbm
+                  - qbx
+                  - bak
+              maxItems: 100
+              minItems: 1
+              uniqueItems: true
+              description: 'Accepted file types, written without the dot in lowercase. Leave the property out to accept every type. See the list in reference.elements docs.extensions.'
+              example: [pdf, jpg, png]
+            sampleFiles:
+              type: array
+              items:
+                type: object
+                properties:
+                  name:
+                    type: string
+                    maxLength: 300
+                    description: 'File name shown to the recipient.'
+                  url:
+                    type: string
+                    maxLength: 2000
+                    format: uri
+                    description: 'Public https link of the file.'
+                additionalProperties: false
+                description: 'One example file.'
+              maxItems: 5
+              description: 'Example files the recipient can download (up to 5): [{name, url}].'
+            descimageurl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Image shown inside the description of the element (about 582x158 px works best). https URL of an image already hosted by you or Collect.'
+            descimagename:
+              type: string
+              maxLength: 300
+              description: 'File name of descimageurl.'
+            modalImageUrl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Larger image opened in a modal when the recipient clicks the description image.'
+            modalImageName:
+              type: string
+              maxLength: 300
+              description: 'File name of modalImageUrl.'
+          additionalProperties: false
+          description: 'Upload rules of the documents element.'
+          example:
+            extensions: [pdf]
+            maxsize: 10
+            multipleupload: false
+        renaming:
+          type: object
+          nullable: true
+          properties:
+            mode:
+              type: string
+              enum: [merge-variables, ai]
+              description: 'How the new name is made. merge-variables: template is the file name, with merge variables such as {contact_last_name} or {doc_name}. ai: template is an instruction for AI, which names the file from its content. Needs AI operations on your account.'
+              default: merge-variables
+              example: merge-variables
+            template:
+              type: string
+              maxLength: 2000
+              minLength: 1
+              description: 'The file name with merge variables, or the instruction for AI when mode is "ai".'
+              example: '{contact_last_name} - Passport'
+          required: [template]
+          additionalProperties: false
+          description: 'Renames the files uploaded to this element. Runs when the campaign setting ai.fileRenaming is on. Send the whole object to change it, null to stop renaming this element.'
+          example:
+            mode: merge-variables
+            template: '{contact_last_name} - Passport'
+        fileSorting:
+          type: object
+          nullable: true
+          properties:
+            by:
+              type: string
+              enum: [name, uploadDate, documentDate, expirationDate]
+              description: 'What the files are sorted on. name: File name. uploadDate: Upload date. documentDate: Date of the document (from aiExtraction.documentDate). expirationDate: Expiry date of the document.'
+              example: uploadDate
+            order:
+              type: string
+              enum: [asc, desc]
+              description: 'asc = A to Z, oldest first; desc = Z to A, newest first.'
+              example: desc
+          required: [by, order]
+          additionalProperties: false
+          description: 'Order of the files of this element. Applied when the campaign setting approval.fileSorter is on. null stops sorting this element.'
+          example:
+            by: uploadDate
+            order: desc
+        aiExtraction:
+          type: object
+          nullable: true
+          properties:
+            fields:
+              type: array
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    maxLength: 64
+                    description: 'Id of the value. Leave out for a new one; keep it to change an existing one.'
+                  name:
+                    type: string
+                    maxLength: 200
+                    minLength: 1
+                    description: 'Label of the value, shown to your team.'
+                    example: 'Passport number'
+                  variable:
+                    type: string
+                    maxLength: 64
+                    pattern: '^[A-Za-z0-9_]+$'
+                    description: 'Name of the value: letters, digits and _. Forms can prefill a field with it ({extracted_<variable>}).'
+                    example: passport_number
+                  type:
+                    type: string
+                    enum: [string, number, date]
+                    description: 'Kind of value. string: Text. number: A number. date: A date (can be the document date or give the expiry date).'
+                    default: string
+                    example: string
+                  prompt:
+                    type: string
+                    maxLength: 4000
+                    description: 'What AI should extract, in plain words.'
+                    example: 'The passport number, top right of the photo page.'
+                  requestDataField:
+                    type: string
+                    maxLength: 100
+                    description: 'Variable of a request data field to fill with the value (text values only; choices.requestDataFields).'
+                    example: passport_number
+                required: [name, variable]
+                additionalProperties: false
+                description: 'One value extracted from each file.'
+              maxItems: 50
+              description: 'The values to extract.'
+            documentDate:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Use an extracted date as the date of the document.'
+                field:
+                  type: string
+                  maxLength: 64
+                  description: 'variable of a "date" value in fields.'
+                  example: issue_date
+              additionalProperties: false
+              description: 'Date of the document, from an extracted value.'
+            expirationDate:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                  description: 'Set the expiry date of the document from an extracted date (used by the document expiry reminders).'
+                field:
+                  type: string
+                  maxLength: 64
+                  description: 'variable of a "date" value in fields.'
+                  example: expiry_date
+                amount:
+                  type: integer
+                  minimum: 0
+                  maximum: 3650
+                  description: 'Days or months before or after that date. 0 = the date itself.'
+                  default: 0
+                  example: 0
+                unit:
+                  type: string
+                  enum: [days, months]
+                  description: 'Unit of amount.'
+                  default: days
+                  example: months
+                direction:
+                  type: string
+                  enum: [before, after]
+                  description: 'Before or after the extracted date.'
+                  default: after
+                  example: before
+                round:
+                  type: string
+                  enum: [exact, start, end]
+                  description: 'exact = that day; start or end = the first or last day of that month.'
+                  default: exact
+                  example: exact
+              additionalProperties: false
+              description: 'Expiry date of the document, from an extracted value.'
+          additionalProperties: false
+          description: 'Values AI extracts from the files of this element. Runs when the campaign setting ai.aiExtraction is on. Send the whole object to change it, null to remove it.'
+          example:
+            fields:
+              - name: 'Passport number'
+                variable: passport_number
+                type: string
+                prompt: 'The passport number.'
+              - name: 'Expiry date'
+                variable: expiry_date
+                type: date
+                prompt: 'The expiry date.'
+            expirationDate:
+              enabled: true
+              field: expiry_date
+        magicSyncCode:
+          type: string
+          nullable: true
+          maxLength: 100
+          description: 'Magic Sync code: a file the contact uploads here is also added to their other open requests that have a documents element with the same code. Runs when the campaign setting requests.magicSync is on. null removes it.'
+          example: PASSPORT
+      additionalProperties: false
+      example:
+        type: docs
+        ref: passport
+        name: Passport
+        mandatory: true
+        description: '<p>A clear photo or scan of the photo page.</p>'
+        docs:
+          extensions: [pdf, jpg, png]
+          maxsize: 10
+          multipleupload: false
+        duedate:
+          duedateType: after-request
+          duedateOffset: 7
+        assign:
+          contactPlaceholders: [main-contact]
+    BuilderElementForm:
+      type: object
+      title: Form
+      description: 'A set of questions (text, choices, dates, numbers, yes/no...) answered by the recipient. Each question is a field with its own settings. A form field of type dropdown/multi/checkbox needs options when it is created. The type of an existing field cannot change: add a new field and remove the old one.'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [form]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        descriptionVersion:
+          type: string
+          maxLength: 10
+          description: 'Format of the description. Use "v2" (HTML). Leave out unless you copy an existing element.'
+          example: v2
+        mandatory:
+          type: boolean
+          description: 'The recipient must complete this element before the request can be submitted.'
+          default: 'true for documents requests, false otherwise'
+          example: true
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+        nickname:
+          type: string
+          maxLength: 100
+          description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
+          example: passport
+        duedate:
+          type: object
+          properties:
+            duedateType:
+              type: string
+              enum: ['no', fixed, after-request, before-due-date, after-due-date]
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              default: 'no'
+              example: after-request
+            duedateDate:
+              type: string
+              maxLength: 40
+              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              format: date
+              example: '2026-12-31'
+            duedateOffset:
+              type: integer
+              minimum: 1
+              maximum: 3650
+              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              example: 7
+          additionalProperties: false
+          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          example:
+            duedateType: after-request
+            duedateOffset: 7
+        assign:
+          type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              example: [wMq2n8d9fXpYtQ5ZK]
+            memberGroups:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of user groups in charge of this element (groups are managed on the team members page).'
+              example: []
+            contactPlaceholders:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Which contacts of the request are in charge: "main-contact" (the contact the request is sent to), "repetition-contact" (the contact of each repetition of a repeatable section), or the id of a contact placeholder defined on the campaign (see definition.placeholders).'
+              example: [main-contact]
+            visibleOnlyToAssignees:
+              type: boolean
+              description: 'When true, the recipient portal only shows this element to the contacts it is assigned to.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Who is in charge of this element. Each list replaces the previous one; keys you leave out are kept. To clear a list send []. Contacts chosen for a specific sent request cannot be set here: they are picked on the request itself.'
+          example:
+            members: ['<userId>']
+            contactPlaceholders: [main-contact]
+            visibleOnlyToAssignees: true
+        validation:
+          type: object
+          properties:
+            auto:
+              type: boolean
+              description: 'Legacy flag kept in sync with mode (true for "auto" and "smartCriteria"). Prefer mode.'
+            mode:
+              type: string
+              enum: ['no', auto, smart, smartCriteria]
+              description: 'How the submission is reviewed once the recipient sends it. The AI modes only run when the campaign setting ai.aiValidation is on. no: Manual review by your team. auto: Approved automatically. smart: AI checks the submission against validation.smart.prompt. smartCriteria: A checklist (validation.smartCriteria.criteria) with manual and AI criteria.'
+              example: smart
+            smart:
+              type: object
+              properties:
+                prompt:
+                  type: string
+                  maxLength: 10000
+                  description: 'What the AI must check, in plain language. You can use merge variables such as {contact_first_name}.'
+                  example: 'The document must be a valid passport, not expired, with a visible photo.'
+              additionalProperties: false
+              description: 'Settings of mode "smart".'
+            smartCriteria:
+              type: object
+              properties:
+                criteria:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        maxLength: 64
+                        description: 'Criterion id. Leave out for a new criterion.'
+                      name:
+                        type: string
+                        maxLength: 300
+                        description: 'Short name of the criterion.'
+                        example: 'Not expired'
+                      type:
+                        type: string
+                        enum: [manual, ai]
+                        description: 'manual = a team member ticks it; ai = checked automatically with prompt.'
+                        example: ai
+                      prompt:
+                        type: string
+                        maxLength: 10000
+                        description: 'What the AI checks (type "ai" only).'
+                      advanced:
+                        type: object
+                        properties:
+                          helpText:
+                            type: string
+                            maxLength: 2000
+                            description: 'Explanation shown to the reviewer.'
+                          bypassAIValidation:
+                            type: boolean
+                            description: 'Let a reviewer override a failed AI result.'
+                        additionalProperties: false
+                    additionalProperties: false
+                  maxItems: 50
+                  description: 'The checklist (up to 50 criteria).'
+              additionalProperties: false
+              description: 'Settings of mode "smartCriteria".'
+            rejectionReason:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: ['no', static, ai]
+                  description: 'How the rejection message is written: no = none, static = always the same text, ai = written by AI from text used as prompt.'
+                text:
+                  type: string
+                  maxLength: 10000
+                  description: 'The static message, or the instruction for the AI.'
+              additionalProperties: false
+              description: 'Message sent to the recipient when a submission is rejected.'
+            autoChangeStatusMode:
+              type: string
+              enum: [automatically, manually]
+              description: 'After an AI check: automatically = approve or reject on the result; manually = only give a verdict and let a person decide.'
+              example: automatically
+          additionalProperties: false
+          description: 'How submissions of this element are reviewed (see mode).'
+          example:
+            mode: smart
+            smart:
+              prompt: 'The document must be a valid passport.'
+        formSettings:
+          type: object
+          properties:
+            descimageurl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Image shown inside the description of the element (about 582x158 px works best). https URL of an image already hosted by you or Collect.'
+            descimagename:
+              type: string
+              maxLength: 300
+              description: 'File name of descimageurl.'
+            modalImageUrl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Larger image opened in a modal when the recipient clicks the description image.'
+            modalImageName:
+              type: string
+              maxLength: 300
+              description: 'File name of modalImageUrl.'
+          additionalProperties: false
+          description: 'Description images of the form.'
+        fields:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                maxLength: 64
+                description: 'Field id. Leave out for a new field; use the id from the definition to keep (and update) an existing one. Logic rules refer to fields by id.'
+              ref:
+                type: string
+                maxLength: 64
+                description: 'Name you give a new field in this call so you can point to it later as "@name".'
+                example: country
+              type:
+                type: string
+                enum:
+                  - shortText
+                  - longText
+                  - yesNo
+                  - dropdown
+                  - number
+                  - multi
+                  - checkbox
+                  - date
+                  - dateRange
+                  - email
+                  - phone
+                  - website
+                  - address
+                  - country
+                  - color
+                  - password
+                  - info
+                  - section
+                description: 'Kind of question. Cannot be changed afterwards. See fieldTypes in the reference. shortText: One-line text answer. longText: Multi-line text answer. yesNo: A Yes / No question. dropdown: Pick one option from a list (needs options). number: A number, optionally whole, positive, bounded, with a unit. multi: Pick several options from a list (needs options). checkbox: A single tick box (options are optional extra choices). date: A calendar date. dateRange: A start and an end date. email: An email address (format checked). phone: A phone number with country prefix. website: A web address. address: A postal address. country: A country picker. color: A colour picker. password: A hidden text answer. info: Not a question: an information box shown in the form. section: Not a question: a title or separator inside the form.'
+                example: dropdown
+              name:
+                type: string
+                maxLength: 200
+                description: 'The question as the recipient reads it (optional for info and section).'
+                example: 'Country of residence'
+              order:
+                type: integer
+                minimum: 0
+                description: 'Position in the form (0 first). Defaults to the order given.'
+              settings:
+                type: object
+                properties:
+                  mandatory:
+                    type: boolean
+                    description: 'The recipient must answer this question. For a yes/no question, an explicit answer is needed; for a checkbox, it must be checked. Field types: shortText, longText, yesNo, dropdown, number, multi, checkbox, date, dateRange, email, phone, website, address, country, color, password.'
+                    example: true
+                  helptext:
+                    description: 'Help text shown under the field. A string, a number or a boolean. Field types: shortText, longText, yesNo, dropdown, number, multi, checkbox, date, dateRange, email, phone, website, address, country, color, password.'
+                    example: 'As written on your ID.'
+                  fieldId:
+                    description: 'Stable question id used in the API, webhooks, exports and integrations (so renaming the question does not break them). A string, a number or a boolean. Field types: shortText, longText, yesNo, dropdown, number, multi, checkbox, date, dateRange, email, phone, website, address, country, color, password.'
+                    example: passport_number
+                  fieldWidth:
+                    type: string
+                    enum: [full, half, third, two-thirds]
+                    description: 'Width of the field in the form on large screens. Field types: shortText, number, date, dateRange, dropdown, yesNo, checkbox, email, phone, password, address, country, website, color.'
+                    default: full
+                    example: half
+                  fieldPositionOnLine:
+                    type: string
+                    enum: [continue, start]
+                    description: 'With a width smaller than full: continue = sit next to the previous field when there is room; start = begin a new line. Only meaningful when fieldWidth is not "full". Field types: shortText, number, date, dateRange, dropdown, yesNo, checkbox, email, phone, password, address, country, website, color.'
+                    default: continue
+                    example: continue
+                  fieldSize:
+                    type: string
+                    enum: [small, medium, large]
+                    description: 'Visible height of the multi-line text box. Field types: longText.'
+                    default: small
+                    example: medium
+                  placeholder:
+                    description: 'Grey hint shown inside an empty text box. A string, a number or a boolean. Field types: shortText, longText.'
+                    example: 'Type here'
+                  defaultText:
+                    description: 'The value pre-filled for the recipient: the text for text, email, website, phone and address fields; a date for date fields (YYYY-MM-DD or MM/DD/YYYY); the id of the pre-selected option for a dropdown ("no" = nothing selected); a 2-letter country code for country fields. A string, a number or a boolean. Field types: shortText, longText, email, website, phone, address, date, country, dropdown, color, dateRange.'
+                    default: empty
+                    example: Paris
+                  defaultArray:
+                    type: array
+                    items:
+                      type: string
+                      maxLength: 64
+                    maxItems: 200
+                    description: 'Ids of the options pre-selected in a multi-choice field. Use "@ref" of an option created in the same call. Field types: multi.'
+                    example: []
+                  defaultNumber:
+                    description: 'Number pre-filled in a number field. A string, a number or a boolean. Field types: number.'
+                    example: 1
+                  defaultBoolean:
+                    type: boolean
+                    description: 'Pre-selected answer of a yes/no field: true = Yes, false = No. Leave out and set noDefaultBoolean for "no default". Field types: yesNo.'
+                    example: true
+                  noDefaultBoolean:
+                    type: boolean
+                    description: 'true = the yes/no field starts with no answer selected (the app default is Yes). Field types: yesNo.'
+                    example: true
+                  defaultChecked:
+                    type: boolean
+                    description: 'Whether a checkbox starts checked. Field types: checkbox.'
+                    example: false
+                  defaultCountry:
+                    type: string
+                    maxLength: 2
+                    pattern: '^[a-z]{2}$'
+                    description: 'Country pre-selected in a country picker or used for the phone prefix. 2-letter ISO 3166-1 code in lowercase. Field types: country, phone.'
+                    example: fr
+                  preferredCountries:
+                    type: array
+                    items:
+                      type: string
+                      maxLength: 2
+                      pattern: '^[a-z]{2}$'
+                    maxItems: 300
+                    description: 'Countries pinned at the top of the list (2-letter lowercase ISO codes). Default when empty: ca, gb, us. Field types: country, phone.'
+                    example: [fr, be]
+                  defaultDateFrom:
+                    description: 'Start date pre-filled in a date range (YYYY-MM-DD or MM/DD/YYYY). A string, a number or a boolean. Field types: dateRange.'
+                    example: '2026-01-01'
+                  defaultDateTo:
+                    description: 'End date pre-filled in a date range. A string, a number or a boolean. Field types: dateRange.'
+                    example: '2026-12-31'
+                  defaultInput:
+                    description: 'Advanced: merge variable or resolved value used when defaultText is "input" (for example a color hex). A string, a number or a boolean. Field types: dropdown, color, yesNo, checkbox.'
+                    example: '#1A90CC'
+                  defaultDate:
+                    description: 'Advanced: set by the app from defaultText. Prefer defaultText. A string, a number or a boolean. Field types: date.'
+                  integerChecked:
+                    type: boolean
+                    description: 'Only whole numbers are accepted. Field types: number.'
+                    example: true
+                  positiveChecked:
+                    type: boolean
+                    description: 'Negative numbers are refused. Field types: number.'
+                    example: true
+                  minNumberChecked:
+                    type: boolean
+                    description: 'Turn on the minimum value. minNumber is then required. Field types: number.'
+                    example: true
+                  minNumber:
+                    type: number
+                    description: 'Smallest accepted value (needs minNumberChecked: true). Field types: number.'
+                    example: 0
+                  maxNumberChecked:
+                    type: boolean
+                    description: 'Turn on the maximum value. maxNumber is then required. Field types: number.'
+                    example: true
+                  maxNumber:
+                    type: number
+                    description: 'Largest accepted value (needs maxNumberChecked: true). Field types: number.'
+                    example: 100
+                  unitNumberChecked:
+                    type: boolean
+                    description: 'Show a unit next to the number (for example kg or EUR). unitNumberValue is then required. Field types: number.'
+                    example: true
+                  unitNumberValue:
+                    description: 'The unit text. A string, a number or a boolean. Field types: number.'
+                    example: kg
+                  unitNumberPosition:
+                    type: string
+                    enum: [left, right]
+                    description: 'Where the unit sits relative to the number. Field types: number.'
+                    default: left
+                    example: right
+                  minCarChecked:
+                    type: boolean
+                    description: 'Turn on the minimum length. minCar is then required. Field types: shortText, longText, password.'
+                    example: true
+                  minCar:
+                    type: integer
+                    minimum: 0
+                    maximum: 99999
+                    description: 'Minimum number of characters (needs minCarChecked: true). Field types: shortText, longText, password.'
+                    example: 8
+                  maxCarChecked:
+                    type: boolean
+                    description: 'Turn on the maximum length. maxCar is then required. Field types: shortText, longText, password.'
+                    example: true
+                  maxCar:
+                    type: integer
+                    minimum: 0
+                    maximum: 99999
+                    description: 'Maximum number of characters (needs maxCarChecked: true). Field types: shortText, longText, password.'
+                    example: 200
+                  minSelectChecked:
+                    type: boolean
+                    description: 'Turn on the minimum number of choices. minSelect is then required. Field types: multi.'
+                    example: true
+                  minSelect:
+                    type: integer
+                    minimum: 0
+                    maximum: 99
+                    description: 'Minimum number of options the recipient must tick (needs minSelectChecked: true). Field types: multi.'
+                    example: 1
+                  maxSelectChecked:
+                    type: boolean
+                    description: 'Turn on the maximum number of choices. maxSelect is then required. Field types: multi.'
+                    example: true
+                  maxSelect:
+                    type: integer
+                    minimum: 0
+                    maximum: 99
+                    description: 'Maximum number of options the recipient can tick (needs maxSelectChecked: true). Field types: multi.'
+                    example: 3
+                  otherOptionChecked:
+                    type: boolean
+                    description: 'Add an "Other" choice where the recipient types a free answer. Field types: dropdown, multi.'
+                    example: true
+                  customValues:
+                    type: boolean
+                    description: 'true = each option has a separate stored value (option.variable) used in exports and integrations, different from the label shown (option.value). Field types: dropdown, multi.'
+                    example: false
+                  minDateChecked:
+                    type: boolean
+                    description: 'Turn on the earliest allowed date. Field types: date, dateRange.'
+                    example: true
+                  minDateType:
+                    type: string
+                    enum: [fixed, before-request, after-request, before-due-date, after-due-date]
+                    description: 'How the earliest date is defined: a fixed date or relative to the day the request is sent / its due date. fixed: A calendar date (minDate / maxDate, YYYY-MM-DD). before-request: N days before the day the request is sent (minDateNbDays / maxDateNbDays). after-request: N days after the day the request is sent. before-due-date: N days before the due date of the request (the request needs a due date). after-due-date: N days after the due date of the request (the request needs a due date). Field types: date, dateRange.'
+                    default: fixed
+                    example: after-request
+                  minDate:
+                    type: string
+                    maxLength: 40
+                    description: 'Earliest date when minDateType is "fixed". Field types: date, dateRange.'
+                    format: date
+                    example: '2026-01-01'
+                  minDateNbDays:
+                    type: integer
+                    minimum: 0
+                    maximum: 3650
+                    description: 'Number of days for a relative minDateType. Field types: date, dateRange.'
+                    example: 1
+                  maxDateChecked:
+                    type: boolean
+                    description: 'Turn on the latest allowed date. Field types: date, dateRange.'
+                    example: true
+                  maxDateType:
+                    type: string
+                    enum: [fixed, before-request, after-request, before-due-date, after-due-date]
+                    description: 'How the latest date is defined (same values as minDateType). fixed: A calendar date (minDate / maxDate, YYYY-MM-DD). before-request: N days before the day the request is sent (minDateNbDays / maxDateNbDays). after-request: N days after the day the request is sent. before-due-date: N days before the due date of the request (the request needs a due date). after-due-date: N days after the due date of the request (the request needs a due date). Field types: date, dateRange.'
+                    default: fixed
+                    example: fixed
+                  maxDate:
+                    type: string
+                    maxLength: 40
+                    description: 'Latest date when maxDateType is "fixed". Field types: date, dateRange.'
+                    format: date
+                    example: '2026-12-31'
+                  maxDateNbDays:
+                    type: integer
+                    minimum: 0
+                    maximum: 3650
+                    description: 'Number of days for a relative maxDateType. Field types: date, dateRange.'
+                    example: 30
+                  showPasswordInClearText:
+                    type: boolean
+                    description: 'Allow exports, the API and webhooks to include the password in clear text (otherwise hidden). Field types: password.'
+                    example: false
+                  infoStyle:
+                    type: string
+                    enum: [info, success, warning, danger, dark]
+                    description: 'Colour style of the information box. Field types: info.'
+                    default: info
+                    example: warning
+                  infoText:
+                    description: 'Text of the information box (merge variables allowed). A string, a number or a boolean. Field types: info.'
+                    example: 'Do not send originals.'
+                  infoDocName:
+                    type: string
+                    maxLength: 300
+                    description: 'Name of a document attached to the information box. Field types: info.'
+                  infoDocUrl:
+                    type: string
+                    maxLength: 2000
+                    format: uri
+                    description: 'https URL of a document attached to the information box. Field types: info.'
+                  sectionStyle:
+                    type: string
+                    enum: [title, separator, title-separator]
+                    description: 'How a section divider looks: a title, a line, or both. Field types: section.'
+                    default: title
+                    example: title
+                  sectionText:
+                    description: 'Description shown under the section title. A string, a number or a boolean. Field types: section.'
+                  mapIntegration:
+                    type: string
+                    enum: [hubspot, pipedrive]
+                    description: 'Advanced: CRM that prefills this choice field. Changing it requires setting mapField and fieldMappings again. Field types: dropdown, multi.'
+                  mapField:
+                    description: 'Advanced: the CRM property whose value prefills this field (needs defaultText "map"). A string, a number or a boolean. Field types: dropdown, multi.'
+                  fieldMappings:
+                    type: object
+                    additionalProperties:
+                      description: 'A string, a number or a boolean.'
+                    description: 'Advanced: maps each CRM value (key) to the id of an option (value). Field types: dropdown, multi.'
+                    maxProperties: 100
+                additionalProperties: false
+                description: 'Behaviour and layout of the field. Each setting applies to some field types only (see appliesTo); using it on another type is refused.'
+                example:
+                  mandatory: true
+                  helptext: 'As written on your ID.'
+              options:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    id:
+                      type: string
+                      maxLength: 64
+                      description: 'Option id. Leave out for a new option; use the id from the definition to keep an existing one. Rules and defaults refer to options by id.'
+                    ref:
+                      type: string
+                      maxLength: 64
+                      description: 'Name you give a new option in this call so you can point to it later as "@name" (in logic rules for example).'
+                      example: optYes
+                    value:
+                      type: string
+                      maxLength: 500
+                      minLength: 1
+                      description: 'Label shown to the recipient.'
+                      example: Passport
+                    variable:
+                      type: string
+                      maxLength: 200
+                      description: 'Stored value used in exports and integrations when the field setting customValues is true.'
+                      example: PASSPORT
+                    order:
+                      type: integer
+                      minimum: 0
+                      description: 'Position in the list (0 first). Defaults to the order given.'
+                    url:
+                      type: string
+                      maxLength: 2000
+                      format: uri
+                      description: 'Image URL (image choice fields only).'
+                  additionalProperties: false
+                  description: 'A choice of a dropdown, multi-choice or checkbox field.'
+                  example:
+                    value: Passport
+                  required: [value]
+                maxItems: 2000
+                description: 'The choices, for dropdown, multi and checkbox fields (at least one when you create the field). The list replaces the previous one; options are matched by id.'
+            additionalProperties: false
+            description: 'One question of a form.'
+            example:
+              type: shortText
+              name: 'Company name'
+              settings:
+                mandatory: true
+            required: [type]
+          maxItems: 500
+          description: 'The questions, in order. When you update, send the full list: fields are matched by id, fields you leave out are removed (rules referring to them must be updated too).'
+      additionalProperties: false
+      example:
+        type: form
+        ref: company
+        name: 'Company details'
+        duedate:
+          duedateType: fixed
+          duedateDate: '2026-12-31'
+        fields:
+          - ref: legalName
+            type: shortText
+            name: 'Legal name'
+            settings:
+              mandatory: true
+              maxCarChecked: true
+              maxCar: 120
+          - ref: size
+            type: dropdown
+            name: 'Company size'
+            settings:
+              mandatory: true
+            options:
+              - ref: small
+                value: '1-10'
+              - ref: mid
+                value: '11-100'
+              - ref: large
+                value: '100+'
+          - ref: founded
+            type: date
+            name: 'Founding date'
+            settings:
+              maxDateChecked: true
+              maxDateType: after-request
+              maxDateNbDays: 0
+    BuilderElementTasks:
+      type: object
+      title: Tasks
+      description: 'A checklist of actions for the recipient (book a call, read a policy, sign elsewhere). Each task can have a button that opens a link, shows an embedded page or downloads a file. Assigning a task to specific users or contacts is done on a sent request; here a task is assigned to nobody or to the main contact (assigntoType).'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [tasks]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        descriptionVersion:
+          type: string
+          maxLength: 10
+          description: 'Format of the description. Use "v2" (HTML). Leave out unless you copy an existing element.'
+          example: v2
+        mandatory:
+          type: boolean
+          description: 'The recipient must complete this element before the request can be submitted.'
+          default: 'true for documents requests, false otherwise'
+          example: true
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+        nickname:
+          type: string
+          maxLength: 100
+          description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
+          example: passport
+        duedate:
+          type: object
+          properties:
+            duedateType:
+              type: string
+              enum: ['no', fixed, after-request, before-due-date, after-due-date]
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              default: 'no'
+              example: after-request
+            duedateDate:
+              type: string
+              maxLength: 40
+              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              format: date
+              example: '2026-12-31'
+            duedateOffset:
+              type: integer
+              minimum: 1
+              maximum: 3650
+              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              example: 7
+          additionalProperties: false
+          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          example:
+            duedateType: after-request
+            duedateOffset: 7
+        assign:
+          type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              example: [wMq2n8d9fXpYtQ5ZK]
+            memberGroups:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of user groups in charge of this element (groups are managed on the team members page).'
+              example: []
+            contactPlaceholders:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Which contacts of the request are in charge: "main-contact" (the contact the request is sent to), "repetition-contact" (the contact of each repetition of a repeatable section), or the id of a contact placeholder defined on the campaign (see definition.placeholders).'
+              example: [main-contact]
+            visibleOnlyToAssignees:
+              type: boolean
+              description: 'When true, the recipient portal only shows this element to the contacts it is assigned to.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Who is in charge of this element. Each list replaces the previous one; keys you leave out are kept. To clear a list send []. Contacts chosen for a specific sent request cannot be set here: they are picked on the request itself.'
+          example:
+            members: ['<userId>']
+            contactPlaceholders: [main-contact]
+            visibleOnlyToAssignees: true
+        validation:
+          type: object
+          properties:
+            auto:
+              type: boolean
+              description: 'Legacy flag kept in sync with mode (true for "auto" and "smartCriteria"). Prefer mode.'
+            mode:
+              type: string
+              enum: ['no', auto, smart, smartCriteria]
+              description: 'How the submission is reviewed once the recipient sends it. The AI modes only run when the campaign setting ai.aiValidation is on. no: Manual review by your team. auto: Approved automatically. smart: AI checks the submission against validation.smart.prompt. smartCriteria: A checklist (validation.smartCriteria.criteria) with manual and AI criteria.'
+              example: smart
+            smart:
+              type: object
+              properties:
+                prompt:
+                  type: string
+                  maxLength: 10000
+                  description: 'What the AI must check, in plain language. You can use merge variables such as {contact_first_name}.'
+                  example: 'The document must be a valid passport, not expired, with a visible photo.'
+              additionalProperties: false
+              description: 'Settings of mode "smart".'
+            smartCriteria:
+              type: object
+              properties:
+                criteria:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                        maxLength: 64
+                        description: 'Criterion id. Leave out for a new criterion.'
+                      name:
+                        type: string
+                        maxLength: 300
+                        description: 'Short name of the criterion.'
+                        example: 'Not expired'
+                      type:
+                        type: string
+                        enum: [manual, ai]
+                        description: 'manual = a team member ticks it; ai = checked automatically with prompt.'
+                        example: ai
+                      prompt:
+                        type: string
+                        maxLength: 10000
+                        description: 'What the AI checks (type "ai" only).'
+                      advanced:
+                        type: object
+                        properties:
+                          helpText:
+                            type: string
+                            maxLength: 2000
+                            description: 'Explanation shown to the reviewer.'
+                          bypassAIValidation:
+                            type: boolean
+                            description: 'Let a reviewer override a failed AI result.'
+                        additionalProperties: false
+                    additionalProperties: false
+                  maxItems: 50
+                  description: 'The checklist (up to 50 criteria).'
+              additionalProperties: false
+              description: 'Settings of mode "smartCriteria".'
+            rejectionReason:
+              type: object
+              properties:
+                mode:
+                  type: string
+                  enum: ['no', static, ai]
+                  description: 'How the rejection message is written: no = none, static = always the same text, ai = written by AI from text used as prompt.'
+                text:
+                  type: string
+                  maxLength: 10000
+                  description: 'The static message, or the instruction for the AI.'
+              additionalProperties: false
+              description: 'Message sent to the recipient when a submission is rejected.'
+            autoChangeStatusMode:
+              type: string
+              enum: [automatically, manually]
+              description: 'After an AI check: automatically = approve or reject on the result; manually = only give a verdict and let a person decide.'
+              example: automatically
+          additionalProperties: false
+          description: 'How submissions of this element are reviewed (see mode).'
+          example:
+            mode: smart
+            smart:
+              prompt: 'The document must be a valid passport.'
+        taskSettings:
+          type: object
+          properties:
+            descimageurl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Image shown inside the description of the element (about 582x158 px works best). https URL of an image already hosted by you or Collect.'
+            descimagename:
+              type: string
+              maxLength: 300
+              description: 'File name of descimageurl.'
+            modalImageUrl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Larger image opened in a modal when the recipient clicks the description image.'
+            modalImageName:
+              type: string
+              maxLength: 300
+              description: 'File name of modalImageUrl.'
+          additionalProperties: false
+          description: 'Description images of the checklist.'
+        tasks:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+                maxLength: 64
+                description: 'Task id. Leave out for a new task; use the id from the definition to keep an existing one.'
+              ref:
+                type: string
+                maxLength: 64
+                description: 'Name you give a new task so you can point to it later as "@name" (logic rules can show/hide or test a task).'
+                example: call
+              name:
+                type: string
+                maxLength: 300
+                description: 'Task title.'
+                example: 'Book your onboarding call'
+              description:
+                type: string
+                maxLength: 20000
+                description: 'Task details (HTML). Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                format: html
+              order:
+                type: integer
+                minimum: 0
+                description: 'Position in the list (0 first). Defaults to the order given.'
+              settings:
+                type: object
+                properties:
+                  ctaType:
+                    type: string
+                    enum: [external, embed, embed-link, download, done]
+                    description: 'What the task button does. external = opens ctaLink in a new tab; embed = shows ctaEmbed in a modal; embed-link = modal plus a second button; download = downloads ctaDocUrl; done = just lets the recipient mark the task as done. external: Opens ctaLink in a new tab. embed: Opens ctaEmbed (a page, video or form) in a modal. embed-link: Opens ctaEmbed in a modal and shows a second button to ctaLinkSecondary. download: Downloads the file ctaDocUrl. done: No link: the recipient marks it done.'
+                    example: external
+                  ctaText:
+                    type: string
+                    maxLength: 200
+                    description: 'Label of the task button.'
+                    example: 'Book a call'
+                  ctaLink:
+                    type: string
+                    maxLength: 2000
+                    format: uri
+                    description: 'https link opened by an "external" button.'
+                    example: 'https://example.com/book'
+                  ctaEmbed:
+                    type: string
+                    maxLength: 2000
+                    format: uri
+                    description: 'https page shown in the modal ("embed" and "embed-link").'
+                  ctaTextSecondary:
+                    type: string
+                    maxLength: 200
+                    description: 'Label of the second button ("embed-link" only).'
+                  ctaLinkSecondary:
+                    type: string
+                    maxLength: 2000
+                    format: uri
+                    description: 'https link of the second button ("embed-link" only).'
+                  ctaDocName:
+                    type: string
+                    maxLength: 300
+                    description: 'Name of the downloadable file ("download" only).'
+                  ctaDocUrl:
+                    type: string
+                    maxLength: 2000
+                    format: uri
+                    description: 'https URL of the downloadable file ("download" only).'
+                  ctaElementId:
+                    type: string
+                    maxLength: 64
+                    description: 'Not used by the app today; leave out.'
+                  assigntoType:
+                    type: string
+                    enum: ['no', maincontact]
+                    description: 'Who the task is given to when the request is sent: nobody, or the main contact of the request. Specific users or contacts are chosen on the sent request.'
+                    default: 'no'
+                    example: maincontact
+                  statusbydefault:
+                    type: string
+                    enum: [unchecked, checked, disabled, auto-unchecked, auto-checked]
+                    description: 'Initial state of the task checkbox. auto-* = the recipient cannot click it (it changes by logic or by your team). unchecked: Not done yet. checked: Already done. disabled: Greyed out. auto-unchecked: Not done, and not clickable by the recipient. auto-checked: Done, and not clickable by the recipient.'
+                    default: unchecked
+                    example: unchecked
+                  duedateType:
+                    type: string
+                    enum: ['no', fixed, after-request, before-due-date, after-due-date]
+                    description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+                    default: 'no'
+                    example: after-request
+                  duedateDate:
+                    type: string
+                    maxLength: 40
+                    description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+                    format: date
+                    example: '2026-12-31'
+                  duedateOffset:
+                    type: integer
+                    minimum: 1
+                    maximum: 3650
+                    description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+                    example: 7
+                additionalProperties: false
+                description: 'Button, assignment, initial state and due date of the task. The due date keys follow the same rules as an element due date.'
+                example:
+                  ctaType: external
+                  ctaText: 'Book a call'
+                  ctaLink: 'https://example.com/book'
+                  duedateType: after-request
+                  duedateOffset: 3
+            additionalProperties: false
+            description: 'One task of a tasks element.'
+            example:
+              name: 'Book your onboarding call'
+              settings:
+                ctaType: done
+            required: [name]
+          maxItems: 200
+          description: 'The tasks, in order. When you update, send the full list: tasks are matched by id, tasks you leave out are removed.'
+      additionalProperties: false
+      example:
+        type: tasks
+        ref: steps
+        name: 'Next steps'
+        tasks:
+          - ref: call
+            name: 'Book your onboarding call'
+            settings:
+              ctaType: external
+              ctaText: 'Book a call'
+              ctaLink: 'https://example.com/book'
+              duedateType: after-request
+              duedateOffset: 3
+          - ref: policy
+            name: 'I read the policy'
+            settings:
+              ctaType: done
+    BuilderElementPage:
+      type: object
+      title: 'Page break'
+      description: 'Starts a new page in the portal. Use it to split a long request into steps.'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [page]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+      additionalProperties: false
+      example:
+        type: page
+        name: 'Step 2: Documents'
+    BuilderElementSection:
+      type: object
+      title: 'Section title'
+      description: 'A title that groups the elements below it, on the current page.'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [section]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+      additionalProperties: false
+      example:
+        type: section
+        name: Identity
+    BuilderElementSign:
+      type: object
+      title: E-signature
+      description: 'Asks the recipient to sign a document electronically (DocuSign or Vialink). The API sets when the signature starts and the signing options; the document, its signature fields and multiple signers are set up in the app. The document to sign, signature field placement and several signers are configured in the app; the API changes the settings above. A signature that a logic rule triggers (triggerSignature) must keep trigger "later".'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [sign]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        descriptionVersion:
+          type: string
+          maxLength: 10
+          description: 'Format of the description. Use "v2" (HTML). Leave out unless you copy an existing element.'
+          example: v2
+        mandatory:
+          type: boolean
+          description: 'The recipient must complete this element before the request can be submitted.'
+          default: 'true for documents requests, false otherwise'
+          example: true
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+        nickname:
+          type: string
+          maxLength: 100
+          description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
+          example: passport
+        duedate:
+          type: object
+          properties:
+            duedateType:
+              type: string
+              enum: ['no', fixed, after-request, before-due-date, after-due-date]
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              default: 'no'
+              example: after-request
+            duedateDate:
+              type: string
+              maxLength: 40
+              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              format: date
+              example: '2026-12-31'
+            duedateOffset:
+              type: integer
+              minimum: 1
+              maximum: 3650
+              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              example: 7
+          additionalProperties: false
+          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          example:
+            duedateType: after-request
+            duedateOffset: 7
+        assign:
+          type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              example: [wMq2n8d9fXpYtQ5ZK]
+            memberGroups:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of user groups in charge of this element (groups are managed on the team members page).'
+              example: []
+            contactPlaceholders:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Which contacts of the request are in charge: "main-contact" (the contact the request is sent to), "repetition-contact" (the contact of each repetition of a repeatable section), or the id of a contact placeholder defined on the campaign (see definition.placeholders).'
+              example: [main-contact]
+            visibleOnlyToAssignees:
+              type: boolean
+              description: 'When true, the recipient portal only shows this element to the contacts it is assigned to.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Who is in charge of this element. Each list replaces the previous one; keys you leave out are kept. To clear a list send []. Contacts chosen for a specific sent request cannot be set here: they are picked on the request itself.'
+          example:
+            members: ['<userId>']
+            contactPlaceholders: [main-contact]
+            visibleOnlyToAssignees: true
+        sign:
+          type: object
+          properties:
+            provider:
+              type: string
+              enum: [docusign, vialink]
+              description: 'E-signature service connected to your account.'
+              example: docusign
+            template:
+              type: string
+              maxLength: 200
+              description: 'Id of the provider template to send ("no" = no template, a document is uploaded in the app instead).'
+              example: 'no'
+            trigger:
+              type: string
+              enum: [now, click, clickAnswers, later]
+              description: 'When the signature request is created. now = as soon as the request is sent; click = when the recipient clicks to sign; clickAnswers = when they click, after the required forms are answered; later = only when a logic rule "triggerSignature" fires or your team starts it. now: Created as soon as the request is sent. click: Created when the recipient clicks Sign. clickAnswers: Created when the recipient clicks Sign, after the required forms are completed. later: Created later, by a logic rule (triggerSignature) or by your team.'
+              example: click
+            mergeDocuments:
+              type: boolean
+              description: 'Merge the documents uploaded by the recipient into the envelope.'
+              example: false
+            sendSignedCopyToRecipient:
+              type: boolean
+              description: 'Email the signed PDF to the recipient once everyone has signed.'
+              example: true
+            roleName:
+              type: string
+              maxLength: 200
+              description: 'Name of the signer role in the template (single signer).'
+              example: Client
+          additionalProperties: false
+          description: 'Signature settings.'
+          example:
+            provider: docusign
+            trigger: click
+            sendSignedCopyToRecipient: true
+      additionalProperties: false
+      example:
+        type: sign
+        ref: contract
+        name: 'Sign the engagement letter'
+        sign:
+          provider: docusign
+          template: 'no'
+          trigger: clickAnswers
+          sendSignedCopyToRecipient: true
+    BuilderElementVideo:
+      type: object
+      title: Video
+      description: 'Shows a video to the recipient (for example a welcome or training video). A new video cannot be recorded or uploaded through the API.'
+      required: [type]
+      properties:
+        type:
+          type: string
+          description: 'Kind of element. It cannot change once the element exists.'
+          enum: [video]
+        id:
+          type: string
+          description: 'Id of the element.'
+          readOnly: true
+        ref:
+          type: string
+          description: 'Name for a new element, to point at it as `@<ref>` elsewhere in the same call (logic targets, positions, other operations). The response maps each ref to the id it received.'
+          pattern: '^[A-Za-z0-9_-]{1,64}$'
+          writeOnly: true
+        position:
+          type: integer
+          readOnly: true
+          description: 'Place of the element in the campaign, from 0. To place an element, use `position` in the `add` operation, or the `move` operation.'
+        name:
+          type: string
+          maxLength: 200
+          description: 'Title of the element, shown to the recipient and in the request.'
+          example: Passport
+        description:
+          type: string
+          maxLength: 20000
+          description: 'Instructions shown under the title. HTML with basic formatting; merge variables like {contact_first_name} are replaced when the request is sent. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+          example: '<p>Upload a <b>valid</b> passport.</p>'
+          format: html
+        descriptionVersion:
+          type: string
+          maxLength: 10
+          description: 'Format of the description. Use "v2" (HTML). Leave out unless you copy an existing element.'
+          example: v2
+        mandatory:
+          type: boolean
+          description: 'The recipient must complete this element before the request can be submitted.'
+          default: 'true for documents requests, false otherwise'
+          example: true
+        isInternalElement:
+          type: boolean
+          description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
+          default: false
+          example: false
+        nickname:
+          type: string
+          maxLength: 100
+          description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
+          example: passport
+        duedate:
+          type: object
+          properties:
+            duedateType:
+              type: string
+              enum: ['no', fixed, after-request, before-due-date, after-due-date]
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              default: 'no'
+              example: after-request
+            duedateDate:
+              type: string
+              maxLength: 40
+              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              format: date
+              example: '2026-12-31'
+            duedateOffset:
+              type: integer
+              minimum: 1
+              maximum: 3650
+              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              example: 7
+          additionalProperties: false
+          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          example:
+            duedateType: after-request
+            duedateOffset: 7
+        assign:
+          type: object
+          properties:
+            members:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of team members (users) in charge of this element. List them with GET /users, GET /campaigns/<campaignId>/settings/choices?include=members or the list_users tool.'
+              example: [wMq2n8d9fXpYtQ5ZK]
+            memberGroups:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Ids of user groups in charge of this element (groups are managed on the team members page).'
+              example: []
+            contactPlaceholders:
+              type: array
+              items:
+                type: string
+                maxLength: 64
+              maxItems: 200
+              description: 'Which contacts of the request are in charge: "main-contact" (the contact the request is sent to), "repetition-contact" (the contact of each repetition of a repeatable section), or the id of a contact placeholder defined on the campaign (see definition.placeholders).'
+              example: [main-contact]
+            visibleOnlyToAssignees:
+              type: boolean
+              description: 'When true, the recipient portal only shows this element to the contacts it is assigned to.'
+              default: false
+              example: false
+          additionalProperties: false
+          description: 'Who is in charge of this element. Each list replaces the previous one; keys you leave out are kept. To clear a list send []. Contacts chosen for a specific sent request cannot be set here: they are picked on the request itself.'
+          example:
+            members: ['<userId>']
+            contactPlaceholders: [main-contact]
+            visibleOnlyToAssignees: true
+        videos:
+          type: object
+          properties:
+            url:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'https URL of a video already hosted by Collect (HLS .m3u8 stream). Recording or uploading a new video is done in the app.'
+              example: 'https://stream.example.com/welcome.m3u8'
+          additionalProperties: false
+          description: 'The video.'
+          example:
+            url: 'https://stream.example.com/welcome.m3u8'
+        videosSettings:
+          type: object
+          properties:
+            descimageurl:
+              type: string
+              maxLength: 2000
+              format: uri
+              description: 'Image shown inside the description of the element (about 582x158 px works best). https URL of an image already hosted by you or Collect.'
+            descimagename:
+              type: string
+              maxLength: 300
+              description: 'File name of descimageurl.'
+          additionalProperties: false
+          description: 'Description image of the video.'
+      additionalProperties: false
+      example:
+        type: video
+        name: 'Welcome video'
+        videos:
+          url: 'https://stream.example.com/welcome.m3u8'
+    CampaignSettings:
+      type: object
+      description: 'The settings of a campaign, grouped like its settings page. `GET` returns every block; `PATCH` (and `settings` in `POST /campaigns` and `/changes`) takes the same shape with only what changes.'
+      properties:
+        general:
+          $ref: '#/components/schemas/CampaignSettingsGeneral'
+        access:
+          $ref: '#/components/schemas/CampaignSettingsAccess'
+        ai:
+          $ref: '#/components/schemas/CampaignSettingsAI'
+        integrations:
+          $ref: '#/components/schemas/CampaignSettingsIntegrations'
+        export:
+          $ref: '#/components/schemas/CampaignSettingsExport'
+        approval:
+          $ref: '#/components/schemas/CampaignSettingsApproval'
+        notifications:
+          $ref: '#/components/schemas/CampaignSettingsNotifications'
+        portal:
+          $ref: '#/components/schemas/CampaignSettingsPortal'
+        requests:
+          $ref: '#/components/schemas/CampaignSettingsRequests'
+        communication:
+          $ref: '#/components/schemas/CampaignSettingsCommunication'
+      additionalProperties: false
     CampaignSettingsGeneral:
       type: object
       properties:
@@ -4484,8 +6585,9 @@ components:
         description:
           type: string
           maxLength: 20000
-          description: 'Introduction shown under the title (HTML).'
+          description: 'Introduction shown under the title (HTML). Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
           example: '<p>Please send the documents below.</p>'
+          format: html
         disableReadMore:
           type: boolean
           description: 'Show the whole description (true) instead of cutting it with "Read more" (false).'
@@ -4541,7 +6643,7 @@ components:
               type: boolean
               description: 'Turns the block on (true) or off (false).'
           additionalProperties: false
-          description: 'Lets AI review submissions of the elements whose validation.mode is "smart" or "smartCriteria". Turning it on queues the AI review of submissions already received.'
+          description: 'Lets AI review the submissions of documents, form and tasks elements. What it checks is set on each element in "validation": mode "smart" with one instruction (validation.smart.prompt), or mode "smartCriteria" with a checklist of AI and manual criteria (validation.smartCriteria.criteria). See the recipe "ai-review". Turning it on queues the AI review of submissions already received.'
           example:
             enabled: true
         aiExtraction:
@@ -4551,7 +6653,7 @@ components:
               type: boolean
               description: 'Turns the block on (true) or off (false).'
           additionalProperties: false
-          description: 'Extracts data from uploaded documents with the fields set on each documents element (element property "aiExtraction").'
+          description: 'Extracts values from the files uploaded to documents elements. What to extract is set on each element in "aiExtraction": the values (name, variable, type, prompt, and a request data field to fill), the document date and the expiry date. See the recipe "ai-extraction".'
           example:
             enabled: true
         promptImprovements:
@@ -4565,7 +6667,7 @@ components:
           example:
             enabled: true
       additionalProperties: false
-      description: 'AI Hub: AI features of the campaign. The per-document instructions (renaming template, extraction fields, validation prompts) are set on the elements.'
+      description: 'AI Hub: AI features of the campaign. These switches turn them on; what the AI does is set on each element: the renaming template and the extraction fields on documents elements (renaming, aiExtraction), the review instruction or criteria on documents, form and tasks elements (validation).'
     CampaignSettingsIntegrations:
       type: object
       properties:
@@ -5680,7 +7782,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Sent when the request is approved.'
             rejected:
@@ -5698,7 +7801,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Sent when an element is rejected.'
             reopened:
@@ -5716,7 +7820,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Sent when the request is reopened.'
             confirmationWithoutApproval:
@@ -5734,7 +7839,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Submission confirmation when the campaign has no approval step.'
             confirmationWithApproval:
@@ -5752,7 +7858,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Submission confirmation when the submission waits for approval.'
             finalRejection:
@@ -5770,7 +7877,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Sent when the request is rejected for good.'
             newElement:
@@ -5788,7 +7896,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Sent when an element is added to a request already sent.'
             signedCopy:
@@ -5806,7 +7915,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Sends the signed copy after an e-signature.'
             verificationCode:
@@ -5824,7 +7934,8 @@ components:
                   type: string
                   nullable: true
                   maxLength: 50000
-                  description: 'Body (HTML), with merge variables.'
+                  description: 'Body (HTML), with merge variables. Allowed HTML: basic formatting, links, lists and images; anything else is removed.'
+                  format: html
               additionalProperties: false
               description: 'Carries the portal verification code (portal.passwordProtection).'
           additionalProperties: false
@@ -5888,31 +7999,6 @@ components:
               message: 'Hi {contact_first_name}, a document needs another look: {request_link}'
       additionalProperties: false
       description: 'Communication settings: Who emails come from, their text, and text messages to contacts.'
-    CampaignSettings:
-      type: object
-      description: 'The settings of a campaign, grouped like its settings page. `GET` returns every block; `PATCH` (and `settings` in `POST /campaigns` and `/changes`) takes the same shape with only what changes.'
-      properties:
-        general:
-          $ref: '#/components/schemas/CampaignSettingsGeneral'
-        access:
-          $ref: '#/components/schemas/CampaignSettingsAccess'
-        ai:
-          $ref: '#/components/schemas/CampaignSettingsAI'
-        integrations:
-          $ref: '#/components/schemas/CampaignSettingsIntegrations'
-        export:
-          $ref: '#/components/schemas/CampaignSettingsExport'
-        approval:
-          $ref: '#/components/schemas/CampaignSettingsApproval'
-        notifications:
-          $ref: '#/components/schemas/CampaignSettingsNotifications'
-        portal:
-          $ref: '#/components/schemas/CampaignSettingsPortal'
-        requests:
-          $ref: '#/components/schemas/CampaignSettingsRequests'
-        communication:
-          $ref: '#/components/schemas/CampaignSettingsCommunication'
-      additionalProperties: false
     CampaignSettingsChoices:
       type: object
       description: 'The values campaign settings point at, for your team. Only the parts asked with `include` are returned (every part by default). Only connected services are listed and no secret is returned.'
@@ -6108,7 +8194,7 @@ components:
                 nullable: true
         requestDataFields:
           type: array
-          description: 'Request data fields of your team, for `requests.dataFields` and the AI extraction fields of documents elements.'
+          description: 'Request data fields of your team, for `requests.dataFields` and the AI extraction values of documents elements (`aiExtraction.fields[].requestDataField`).'
           items:
             type: object
             properties:
@@ -6150,6 +8236,7 @@ components:
         after:
           description: 'The value after the change.'
           example: true
+    # END GENERATED SCHEMAS
     CreateContact:
       type: object
       required:
