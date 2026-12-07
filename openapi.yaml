@@ -8,6 +8,46 @@ info:
     Welcome to Collect Developer documentation. 
     
     The Collect REST API is a collection of HTTPS endpoints to enable any application that supports HTTPS requests to send and receive data from a Collect account.
+
+    ## Which endpoint to use
+
+    A **campaign** is the template: its elements (documents, forms, tasks...), its conditional logic and its settings. A **request** is one copy of a campaign sent to a contact.
+
+    | To | Use |
+    | --- | --- |
+    | List your campaigns | `GET /campaigns` (drafts are not listed) |
+    | Read the elements of a campaign before you send requests from it | `GET /campaigns/{campaignId}` |
+    | Read everything you can change in a campaign, with its `revision` | `GET /campaigns/{campaignId}/definition` |
+    | Create a campaign (always as a draft) | `POST /campaigns` |
+    | Add, change, move or remove the elements, fields, tasks and conditional logic of a campaign | `POST /campaigns/{campaignId}/changes` |
+    | Read or change the settings of a campaign | `GET` and `PATCH /campaigns/{campaignId}/settings` |
+    | Publish, archive or unarchive a campaign | `POST /campaigns/{campaignId}/status` |
+    | Send a request to a contact | `POST /request` |
+    | Follow the requests you sent, change their status or due date | `GET /requests`, `GET /requests/{requestId}`, `PATCH /request` |
+    | Add or change an element of one request only, not of its campaign | `POST /elements`, `PATCH /elements/{elementId}` |
+    | Learn every property the campaign builder accepts, with tested examples | `GET /builder/reference` |
+
+    ## Draft campaigns
+
+    `POST /campaigns` creates a draft: nothing is sent and the campaign is not listed by `GET /campaigns`. Read it with `GET /campaigns/{campaignId}` or `GET /campaigns/{campaignId}/definition`, and publish it with `POST /campaigns/{campaignId}/status` before you send requests from it.
+
+    ## Dates
+
+    The campaign builder and campaign settings endpoints write every calendar date as `YYYY-MM-DD`, in requests and in responses. The other endpoints return ISO 8601 dates and times, such as `2024-11-22T13:28:08.215Z`.
+
+    ## Errors
+
+    An error has an HTTP status and a JSON body (the `Error` schema) with a `message`. Depending on the endpoint, the body repeats the HTTP status in `error` or in `code`, so rely on the HTTP status itself.
+
+    The campaign builder and campaign settings endpoints also send `code`, a word such as `validation_failed`, and `details`: every problem at once, each with the `path` of the property in your request.
+
+    ## Rate limits
+
+    The campaign builder and campaign settings endpoints allow each user 300 reads and 60 writes per minute (previews count as reads). Above that they answer `429` with a `Retry-After` header that gives the seconds to wait.
+
+    ## Retries
+
+    `POST /campaigns` and `POST /campaigns/{campaignId}/changes` accept an `Idempotency-Key` header. If you send the same request again with the same key within 24 hours, for example after a network error, you get the first response back instead of creating things twice. Settings changes and status changes can be retried as they are: settings describe the wanted state, and a status change that is already done is refused.
 servers:
   - url: 'https://api.usecollect.com/v1'
     description: Production server.
@@ -176,6 +216,8 @@ paths:
       description: |
         This endpoint retrieves all the campaigns.
 
+        Draft campaigns (created with `POST /campaigns` and not published yet) are not listed. Read a draft with `GET /campaigns/{campaignId}` or `GET /campaigns/{campaignId}/definition`.
+
         **Breaking change:** The default sort order was previously oldest first (createdAtAsc). It is now newest first (createdAtDesc).
       parameters:
         - name: offset
@@ -295,22 +337,179 @@ paths:
 
         `settings` is the same object as `PATCH /campaigns/{campaignId}/settings`. Recurring sends, auto-shred, auto-archive and SMS need their path in `confirm`.
 
-        Send `dryRun: true` to validate and preview without saving. The preview returns a `previewToken` that can be sent when applying the same payload. Publish the draft with `POST /campaigns/{campaignId}/status`.
+        Send `dryRun: true` to validate and preview without saving: the preview returns the ids each `ref` will receive, the effect of the change and a `previewToken`. Then send the same body without `dryRun` to create the campaign. With the `previewToken`, the creation is refused if the body differs from what you previewed (optional through the API, required through the MCP). To retry safely after a network error, send an `Idempotency-Key` header.
+
+        A draft is not listed by `GET /campaigns`; read it with `GET /campaigns/{campaignId}/definition`. Publish it with `POST /campaigns/{campaignId}/status` before you send requests from it.
 
         Requires the same rights as creating a campaign in the app. Plan quotas apply.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/CreateCampaignBody'
+            example:
+              name: Customer onboarding
+              elements:
+                - type: docs
+                  ref: passport
+                  name: Passport
+                  docs:
+                    extensions: [pdf, jpg, png]
+                  dueDate:
+                    type: after-request
+                    offsetDays: 7
+                - type: form
+                  ref: company
+                  name: Company details
+                  fields:
+                    - ref: kind
+                      type: dropdown
+                      name: Company type
+                      options:
+                        - ref: llc
+                          value: LLC
+                        - value: Sole trader
+                - type: docs
+                  ref: articles
+                  name: Articles of association
+                  docs:
+                    extensions: [pdf]
+              logic:
+                defaultHide: ['@articles']
+                rules:
+                  - conditions:
+                      - source: 'item:@kind'
+                        operator: eq_any
+                        values: ['@llc']
+                    action: show
+                    targets: ['@articles']
+              settings:
+                requests:
+                  dueDate:
+                    type: after-request
+                    offsetDays: 14
+              note: Initial version
       responses:
-        '201':
-          description: The campaign was created as a draft (or, with `dryRun`, the preview is returned with status 200).
+        '200':
+          description: 'With `dryRun: true`, the preview. Nothing is saved.'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BuilderResult'
+              example:
+                data:
+                  dryRun: true
+                  revision: r_new
+                  previewToken: MTc5NjY1MjM5MTI1MA.QUF7ZgrFi5ab9GS3K6aQZy78n5NRUbcK7Rg-roSVo2k
+                  previewExpiresInSeconds: 900
+                  summary:
+                    - op: add
+                      id: ErgzYFdWZKfCT2BPr
+                      type: docs
+                      ref: passport
+                    - op: add
+                      id: 7FM498HvZQLbjYQ45
+                      type: form
+                      ref: company
+                    - op: add
+                      id: ad8wRHoYKBW9NSgBD
+                      type: docs
+                      ref: articles
+                    - op: setLogic
+                      mode: replace
+                      rules: 1
+                  impact:
+                    elements:
+                      added: 3
+                      updated: 0
+                      moved: 0
+                      removed: 0
+                    logic:
+                      rulesBefore: 0
+                      rulesAfter: 1
+                      cascade: null
+                    settings:
+                      - path: settings.general.name
+                        before: ''
+                        after: Customer onboarding
+                      - path: settings.requests.dueDate.type
+                        before: 'no'
+                        after: after-request
+                      - path: settings.requests.dueDate.offsetDays
+                        before: null
+                        after: 14
+                    openRequests: 0
+                    effect: Logic changes apply live to the 0 open request(s). Element changes apply to requests sent from now on. Settings apply to requests sent from now on.
+                  refs:
+                    passport: ErgzYFdWZKfCT2BPr
+                    company: 7FM498HvZQLbjYQ45
+                    kind: RkM3KKNsS5StzRP2e
+                    llc: SYwYiztsyCGTLHKSG
+                    articles: ad8wRHoYKBW9NSgBD
+                  warnings: []
+                  rules:
+                    - id: 9ApSxYf3hy5BMvMBp
+                      match: all
+                      conditions:
+                        - id: kJg9KS8wbyqPPf2xo
+                          source: 'item:RkM3KKNsS5StzRP2e'
+                          operator: eq_any
+                          values: [SYwYiztsyCGTLHKSG]
+                      action: show
+                      targets: [ad8wRHoYKBW9NSgBD]
+                      explanation: 'When the field "Company type" of "Company details" equals any of "LLC": show the docs "Articles of association".'
+        '201':
+          description: The campaign was created as a draft.
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BuilderResult'
+              example:
+                data:
+                  applied: true
+                  id: kP3wQz8LmN2vXr5Ty
+                  status: draft
+                  previousRevision: r_new
+                  revision: r_4461b90e3fcd52a7
+                  refs:
+                    passport: dWF6e75HJ6zR9Fxwp
+                    company: obL4mK9y9GYotRx54
+                    kind: MYEdfthTTN5RD2AKn
+                    llc: 5KX59zG4jwPumCHPY
+                    articles: 36J9Sn8f9mLzEs9c6
+                  summary:
+                    - op: add
+                      id: dWF6e75HJ6zR9Fxwp
+                      type: docs
+                      ref: passport
+                    - op: add
+                      id: obL4mK9y9GYotRx54
+                      type: form
+                      ref: company
+                    - op: add
+                      id: 36J9Sn8f9mLzEs9c6
+                      type: docs
+                      ref: articles
+                    - op: setLogic
+                      mode: replace
+                      rules: 1
+                  warnings: []
+                  settingsChanged: [requests.dueDate]
+                  settings:
+                    - path: settings.requests.dueDate.type
+                      before: 'no'
+                      after: after-request
+                    - path: settings.requests.dueDate.offsetDays
+                      before: null
+                      after: 14
+                  logic:
+                    rules: 1
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -321,12 +520,14 @@ paths:
           $ref: '#/components/responses/404'
         '409':
           $ref: '#/components/responses/BuilderError'
+        '422':
+          $ref: '#/components/responses/BuilderError'
+        '428':
+          $ref: '#/components/responses/BuilderPreviewRequired'
         '429':
           $ref: '#/components/responses/429'
         '500':
           $ref: '#/components/responses/500'
-        '428':
-          $ref: '#/components/responses/BuilderError'
   '/campaigns/{campaignId}':
     get:
       tags:
@@ -1093,7 +1294,7 @@ paths:
         - Requests
       operationId: modify-a-request
       summary: Modify a request
-      description: This endpoint retrieves all the details of a specific request including the answers of the forms and the documents that have been uploaded.
+      description: This endpoint modifies a request (its status, due date, custom data or assignee) and can send the matching message to the contact. It returns the updated request.
       requestBody:
         content:
           application/json:
@@ -1105,7 +1306,7 @@ paths:
                   description: The ID of the request you want to modify.
                 status:
                   description: |
-                    The new status of the request. Can be one of the predifined status `pending`, `completed`, `waiting`, `canceled`, `archived` or a custom status that you previously have created on your account.
+                    The new status of the request. Can be one of the predefined status `pending`, `completed`, `waiting`, `canceled`, `archived` or a custom status that you previously have created on your account.
                   type: string
                 dueDate:
                   description: The new due date of the request. The due date should be encoded as a string using ISO 8601 format.
@@ -1130,7 +1331,7 @@ paths:
               status: pending
       responses:
         '200':
-          description: List of requests of a campaigns.
+          description: The updated request.
           content:
             application/json:
               schema:
@@ -3023,7 +3224,7 @@ paths:
         - Webhooks
       operationId: delete-webhook
       summary: Delete webhook
-      description: This endpoint modify an existing webhook. It returns the webhook object.
+      description: This endpoint deletes a webhook. It returns the webhook id and `deleted` set to true.
       parameters:
         - name: webhookId
           in: path
@@ -3241,7 +3442,7 @@ paths:
       operationId: get-specific-contact
       summary: Get a specific contact
       description: |
-        This endpoint retrieves a specific request.
+        This endpoint retrieves a specific contact and the requests sent to them.
 
         > info
         > The list of requests is limited to 50 results.
@@ -3470,7 +3671,7 @@ paths:
         - **No parameter**: an overview with what the API does, how to start, the sections, the element types (with their property names) and the recipes.
         - `section=elements&type=<type>`: every property of one element type (`text`, `docs`, `form`, `tasks`, `page`, `section`, `sign`, `video`) with a description, accepted values and what each means, defaults, format, which field types it applies to, constraints between properties and an example. This is where you learn the due date types (`no`, `fixed`, `after-request`, `before-due-date`, `after-due-date`), assignment (`members`, `memberGroups`, `contactPlaceholders`) and the form field settings. `section=elements` alone lists the types and the field types.
         - `section=recipes` lists tested, complete request bodies for common tasks; add `recipe=<id>` for one (create a campaign, due dates, assign, form fields, conditional logic, e-signature, AI review, AI extraction, campaign settings, team notifications, recurring sends, cloud folder, CRM mapping, the preview then apply loop).
-        - `section=conventions`: ids and `ref`/`@ref`, dates, HTML, merge rules, the preview/apply flow, settings, confirm and the error format.
+        - `section=conventions`: ids and `ref`/`@ref`, dates, HTML, merge rules, the preview/apply flow, retries, limits, settings, confirm and the error format.
         - `section=logic`: conditional logic sources, operators per field type and actions.
         - `section=campaignSettings`: the campaign settings categories and their blocks, with the rights they need and which need `confirm`; add `category=<category>` for every property of one category.
         - `section=changes`: the operations accepted by the changes endpoint and their limits.
@@ -3543,7 +3744,7 @@ paths:
         - $ref: '#/components/parameters/BuilderCampaignId'
         - name: include
           in: query
-          description: Comma-separated parts to return, among `settings`, `elements`, `logic` and `messages`. Default is `settings,elements,logic`.
+          description: Comma-separated parts to return, among `settings`, `elements`, `logic` and `messages`. Default is all of them.
           schema:
             type: string
         - name: detail
@@ -3619,8 +3820,9 @@ paths:
         `settings` is the same object as `PATCH /campaigns/{campaignId}/settings` and can point at elements created in the same call with `@ref`. Recurring sends, auto-shred, auto-archive and SMS need their path in `confirm`. Per-document options (`renaming`, `fileSorting`, `aiExtraction`, `magicSyncCode`) are properties of documents elements, changed with `update`.
 
         **Safety**
-        - `baseRevision` must be the current revision, otherwise the call fails with `409 revision_conflict`.
-        - `dryRun: true` validates and returns the summary, the impact and a `previewToken` without saving anything.
+        - `dryRun: true` validates and returns the summary, the impact and a `previewToken` without saving anything. Then send the same body without `dryRun` to apply it.
+        - `baseRevision` is the `revision` you read. When it is sent and somebody changed the campaign since, the call fails with `409 revision_conflict` instead of overwriting their change. With `previewToken`, the apply is refused if the body differs from what you previewed. Both are optional but recommended through the API, and required through the MCP.
+        - To retry safely after a network error, send an `Idempotency-Key` header: the same key and body return the first response instead of applying twice.
         - Element and field types cannot be changed after creation.
         - Removing something that conditional logic references fails with `referenced_by_logic`, unless `cascadeLogic` is `true`.
         - Logic can only reference elements, fields and tasks that exist after the change. Cycles, unknown ids, invalid values and send-time actions on answers are rejected, each with the path of the problem.
@@ -3628,19 +3830,123 @@ paths:
         - Rights follow the app: the connected user must be able to edit the campaign and its plan must allow the feature.
       parameters:
         - $ref: '#/components/parameters/BuilderCampaignId'
+        - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
         content:
           application/json:
             schema:
               $ref: '#/components/schemas/ChangeCampaignBody'
+            example:
+              baseRevision: r_ff70ebb806028f51
+              note: Visa for non-EU residents
+              operations:
+                - op: add
+                  element:
+                    type: docs
+                    ref: visa
+                    name: Visa
+                    docs:
+                      extensions: [pdf]
+                  position:
+                    after: Dk2LmW8qRt5ZpN3vB
+                - op: update
+                  id: Dk2LmW8qRt5ZpN3vB
+                  set:
+                    dueDate:
+                      type: fixed
+                      date: '2026-12-31'
+                - op: setLogic
+                  mode: patch
+                  rules:
+                    - conditions:
+                        - source: 'item:Fd9KsP3vLq7NwX2bT'
+                          operator: eq_any
+                          values: [Op7JdM2wQx9LkC5rV]
+                      action: show
+                      targets: ['@visa']
+                  defaultHide: ['@visa']
       responses:
         '200':
-          description: The changes were applied (or previewed with `dryRun`).
+          description: 'The changes were applied, or previewed with `dryRun: true`.'
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BuilderResult'
+              examples:
+                preview:
+                  summary: 'Preview (dryRun: true)'
+                  value:
+                    data:
+                      dryRun: true
+                      revision: r_ff70ebb806028f51
+                      previewToken: MTc5NjY1MjQwOTc2MQ.VVJXcChncVF0MxqZkvJJ97oZXLIvVcUs866wFOfGDVc
+                      previewExpiresInSeconds: 900
+                      summary:
+                        - op: add
+                          id: JSiT8nGphwXnDmX4K
+                          type: docs
+                          ref: visa
+                        - op: update
+                          id: Dk2LmW8qRt5ZpN3vB
+                          keys: [dueDate]
+                        - op: setLogic
+                          mode: patch
+                          rules: 1
+                      impact:
+                        elements:
+                          added: 1
+                          updated: 1
+                          moved: 1
+                          removed: 0
+                        logic:
+                          rulesBefore: 0
+                          rulesAfter: 1
+                          cascade: null
+                        settings: []
+                        openRequests: 2
+                        effect: Logic changes apply live to the 2 open request(s). Element changes apply to requests sent from now on.
+                      refs:
+                        visa: JSiT8nGphwXnDmX4K
+                      warnings: []
+                      rules:
+                        - id: TR57rHWtfX4BuPJSP
+                          match: all
+                          conditions:
+                            - id: Sz4a4RT7kucd7y7c6
+                              source: 'item:Fd9KsP3vLq7NwX2bT'
+                              operator: eq_any
+                              values: [Op7JdM2wQx9LkC5rV]
+                          action: show
+                          targets: [JSiT8nGphwXnDmX4K]
+                          explanation: 'When the field "Country of residence" of "Residence" equals any of "Other": show the docs "Visa".'
+                applied:
+                  summary: Applied
+                  value:
+                    data:
+                      applied: true
+                      previousRevision: r_ff70ebb806028f51
+                      revision: r_5f79ecd60256f645
+                      refs:
+                        visa: JSiT8nGphwXnDmX4K
+                      summary:
+                        - op: add
+                          id: JSiT8nGphwXnDmX4K
+                          type: docs
+                          ref: visa
+                        - op: update
+                          id: Dk2LmW8qRt5ZpN3vB
+                          keys: [dueDate]
+                        - op: setLogic
+                          mode: patch
+                          rules: 1
+                      warnings: []
+                      settingsChanged: []
+                      logic:
+                        rules: 1
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -3651,19 +3957,25 @@ paths:
           $ref: '#/components/responses/404'
         '409':
           $ref: '#/components/responses/BuilderError'
+        '422':
+          $ref: '#/components/responses/BuilderError'
+        '428':
+          $ref: '#/components/responses/BuilderPreviewRequired'
         '429':
           $ref: '#/components/responses/429'
         '500':
           $ref: '#/components/responses/500'
-        '428':
-          $ref: '#/components/responses/BuilderError'
   /campaigns/{campaignId}/status:
     post:
       tags:
         - Campaign builder
       operationId: set-campaign-status
       summary: Publish, archive or unarchive a campaign
-      description: 'Publishes a draft, or archives / unarchives a campaign. Archiving archives its requests and requires `confirm: true`.'
+      description: |
+        Publishes a draft, or archives / unarchives a campaign.
+        - `publish` only works on a draft. Publish a campaign before you send requests from it.
+        - `archive` also archives the open requests of the campaign, so it needs `confirm: ["archive"]`. Without it, the call fails with `400 confirmation_required` and `details[0].openRequests` gives the number of requests that would be archived.
+        - A status change that is already done (publishing twice, archiving an archived campaign) fails with `409 invalid_state`, so the call is safe to retry.
       parameters:
         - $ref: '#/components/parameters/BuilderCampaignId'
       requestBody:
@@ -3678,8 +3990,21 @@ paths:
                   type: string
                   enum: [publish, archive, unarchive]
                 confirm:
-                  type: boolean
-                  description: Required to archive.
+                  type: array
+                  description: 'What you confirm. Archiving needs `["archive"]`.'
+                  items:
+                    type: string
+                    enum: [archive]
+            examples:
+              publish:
+                summary: Publish a draft
+                value:
+                  action: publish
+              archive:
+                summary: Archive a campaign and its open requests
+                value:
+                  action: archive
+                  confirm: [archive]
       responses:
         '200':
           description: The new status.
@@ -3695,10 +4020,31 @@ paths:
                         type: string
                       status:
                         type: string
+                        description: '`open` after publishing or unarchiving, `closed` after archiving.'
+                        enum: [open, closed]
                       action:
                         type: string
+                        enum: [publish, archive, unarchive]
                       requestsAffected:
                         type: integer
+                        description: With `archive`, the number of requests archived. `0` otherwise.
+              examples:
+                publish:
+                  summary: Published
+                  value:
+                    data:
+                      id: kP3wQz8LmN2vXr5Ty
+                      status: open
+                      action: publish
+                      requestsAffected: 0
+                archive:
+                  summary: Archived with its open requests
+                  value:
+                    data:
+                      id: kP3wQz8LmN2vXr5Ty
+                      status: closed
+                      action: archive
+                      requestsAffected: 2
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -3719,7 +4065,7 @@ paths:
         - Campaign builder
       operationId: list-logic-versions
       summary: List the logic versions of a campaign
-      description: Lists the saved versions of the conditional logic, newest first, with who saved them, when, through which channel (`app`, `api` or `mcp`) and the optional note.
+      description: Before each change of the conditional logic, the logic as it was is saved as a version, with who made the change, when, where (`source`) and its note. This lists them, newest first; the 20 most recent are kept. Put one back with the `restoreLogic` operation.
       parameters:
         - $ref: '#/components/parameters/BuilderCampaignId'
         - name: offset
@@ -3746,6 +4092,22 @@ paths:
                       $ref: '#/components/schemas/LogicVersion'
                   total:
                     type: integer
+                  limit:
+                    type: integer
+                  offset:
+                    type: integer
+              example:
+                data:
+                  - id: Vq8RtN3mKx5WpL2zA
+                    savedAt: '2026-12-07T13:51:31.274Z'
+                    savedBy: upKywNKgwyHx3hKfF
+                    source: api
+                    note: Visa for non-EU residents
+                    ruleCount: 1
+                    hash: 9f2c4e7a1b3d5f60
+                total: 1
+                limit: 50
+                offset: 0
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -3780,7 +4142,30 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/LogicVersion'
+                type: object
+                properties:
+                  data:
+                    $ref: '#/components/schemas/LogicVersion'
+              example:
+                data:
+                  id: Vq8RtN3mKx5WpL2zA
+                  savedAt: '2026-12-07T13:51:31.274Z'
+                  savedBy: upKywNKgwyHx3hKfF
+                  source: api
+                  note: Visa for non-EU residents
+                  ruleCount: 1
+                  defaultHide: [Dk2LmW8qRt5ZpN3vB]
+                  defaultNotRequested: []
+                  rules:
+                    - id: Lr4TnW8qPz2XkM6vB
+                      match: all
+                      conditions:
+                        - id: Cn7KpQ2wRt9ZmX4sL
+                          source: 'item:Fd9KsP3vLq7NwX2bT'
+                          operator: eq_any
+                          values: [Op4HcN8rTz6MvB1sQ]
+                      action: show
+                      targets: [Dk2LmW8qRt5ZpN3vB]
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -3849,7 +4234,8 @@ paths:
         - Every value is the wanted state: a value that is already set changes nothing, so sending the same body twice is safe.
         - `dryRun=true` validates and previews without saving: `impact.settings` lists every value that changes with its `before` and `after`, and `confirmRequired` lists the blocks that need `confirm`.
         - Recurring sends (`requests.recurring`), auto-shred (`approval.autoShred`), auto-archive (`approval.autoArchive`) and SMS (`communication.sms`) message real contacts or delete data. Turning them on or changing them fails with `400 confirmation_required` unless `confirm` lists their path.
-        - With `baseRevision`, the call fails with `409 revision_conflict` if the campaign changed since you read it.
+        - With `baseRevision`, the call fails with `409 revision_conflict` if somebody changed the campaign since you read it. With `previewToken`, it is refused if the body differs from what you previewed. Both are optional but recommended through the API, and required through the MCP.
+        - These controls are query parameters because the body is the settings object itself.
         - Rights follow the app: each block needs the right its settings page needs (stated in the schema), and plan limits apply.
         - Settings apply to requests sent from now on. With `applyToOpenRequests=true`, the switches that support it also change the requests already sent.
 
@@ -3880,11 +4266,63 @@ paths:
                   offsetDays: 14
       responses:
         '200':
-          description: The settings were changed (or previewed with `dryRun`).
+          description: The settings were changed, or previewed with `dryRun=true`.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/BuilderResult'
+              examples:
+                preview:
+                  summary: Preview (dryRun=true)
+                  value:
+                    data:
+                      dryRun: true
+                      revision: r_3ea9306770be863d
+                      previewToken: MTc5NjY1MjM5MTI3OA.uSfc7N4eSNTM9WHJnwlHtJFvZgZtG4_qIXLPimI3v38
+                      previewExpiresInSeconds: 900
+                      summary: []
+                      impact:
+                        elements:
+                          added: 0
+                          updated: 0
+                          moved: 0
+                          removed: 0
+                        logic: null
+                        settings:
+                          - path: settings.portal.discussions.enabled
+                            before: false
+                            after: true
+                          - path: settings.requests.dueDate.type
+                            before: 'no'
+                            after: after-request
+                          - path: settings.requests.dueDate.offsetDays
+                            before: null
+                            after: 14
+                        openRequests: 2
+                        effect: Settings apply to requests sent from now on.
+                      refs: {}
+                      warnings: []
+                applied:
+                  summary: Applied
+                  value:
+                    data:
+                      applied: true
+                      previousRevision: r_3ea9306770be863d
+                      revision: r_39d7e298b9408094
+                      refs: {}
+                      summary: []
+                      warnings: []
+                      settingsChanged: [portal.discussions, requests.dueDate]
+                      settings:
+                        - path: settings.portal.discussions.enabled
+                          before: false
+                          after: true
+                        - path: settings.requests.dueDate.type
+                          before: 'no'
+                          after: after-request
+                        - path: settings.requests.dueDate.offsetDays
+                          before: null
+                          after: 14
         '400':
           $ref: '#/components/responses/BuilderError'
         '401':
@@ -3896,7 +4334,7 @@ paths:
         '409':
           $ref: '#/components/responses/BuilderError'
         '428':
-          $ref: '#/components/responses/BuilderError'
+          $ref: '#/components/responses/BuilderPreviewRequired'
         '429':
           $ref: '#/components/responses/429'
         '500':
@@ -4119,12 +4557,18 @@ paths:
         '409':
           $ref: '#/components/responses/BuilderError'
         '428':
-          $ref: '#/components/responses/BuilderError'
+          $ref: '#/components/responses/BuilderPreviewRequired'
         '429':
           $ref: '#/components/responses/429'
         '500':
           $ref: '#/components/responses/500'
 components:
+  headers:
+    IdempotentReplayed:
+      description: '`true` when this is the stored response of an earlier request sent with the same `Idempotency-Key`: the change was not applied again.'
+      schema:
+        type: string
+        enum: ['true']
   parameters:
     BuilderCampaignId:
       name: campaignId
@@ -4141,6 +4585,7 @@ components:
       schema:
         type: string
         enum: [general, access, ai, integrations, export, approval, notifications, portal, requests, communication]
+        example: portal
     SettingsDryRun:
       name: dryRun
       in: query
@@ -4152,16 +4597,30 @@ components:
       name: previewToken
       in: query
       required: false
-      description: Token returned by the preview of the same body. Optional through the API, required through the MCP.
+      description: The token returned by the preview of the same body. When it is sent, the change is refused if the body differs from what you previewed. Optional but recommended; required through the MCP.
       schema:
         type: string
     SettingsBaseRevision:
       name: baseRevision
       in: query
       required: false
-      description: The `revision` you read. The call fails with `409 revision_conflict` if the campaign changed since.
+      description: The `revision` you read. When it is sent, the call fails with `409 revision_conflict` if somebody changed the campaign since, instead of overwriting their change. Optional but recommended; required through the MCP.
       schema:
         type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: |
+        A unique string you choose for this change, up to 255 characters (a UUID for example). If the connection drops and you send the same request again with the same key within 24 hours, you get the first response back, with the header `Idempotent-Replayed: true`, instead of applying the change twice.
+        - The same key with a different body fails with `422 idempotency_key_reused`.
+        - While the first request is still running, a retry fails with `409 request_in_progress`.
+        - Previews (`dryRun`) and refused requests (4xx) do not use up the key, so you can fix the body and send it again with the same key.
+        - After a server error (5xx), the same key returns the same error: read the campaign to see what was applied before you retry with a new key.
+      schema:
+        type: string
+        maxLength: 255
+        example: 6f1c2d8e-4b7a-4e0f-9a51-2c3d4e5f6a7b
     SettingsConfirm:
       name: confirm
       in: query
@@ -4169,7 +4628,6 @@ components:
       description: Comma-separated block paths you confirm, among `requests.recurring`, `approval.autoShred`, `approval.autoArchive` and `communication.sms`. Needed to turn them on or change them.
       schema:
         type: string
-        example: requests.recurring
     SettingsApplyToOpenRequests:
       name: applyToOpenRequests
       in: query
@@ -4216,11 +4674,14 @@ components:
           type: string
         confirm:
           type: string
-          description: With `confirmation_required`, the block path to send in `confirm`.
+          description: With `confirmation_required`, the value to add to `confirm`, a settings block path or `archive`.
           example: approval.autoShred
         currentRevision:
           type: string
           description: With `revision_conflict`, the current revision.
+        openRequests:
+          type: integer
+          description: With `confirmation_required` on an archive, the number of open requests that would be archived.
     CreateCampaignBody:
       type: object
       required: [name]
@@ -4243,24 +4704,29 @@ components:
           $ref: '#/components/schemas/SettingsConfirmList'
         note:
           type: string
-        dryRun:
-          type: boolean
-        previewToken:
-          type: string
-    ChangeCampaignBody:
-      type: object
-      properties:
-        baseRevision:
-          type: string
-          description: The `revision` you read. The call fails with `409 revision_conflict` if the campaign changed since.
+          description: A short note saved with the first logic version and the audit log.
         dryRun:
           type: boolean
           description: Validate and preview only; nothing is saved.
         previewToken:
           type: string
-          description: Token returned by the preview of the same payload. Optional through the API, required through the MCP.
+          description: The token returned by the preview of the same body. When it is sent, the creation is refused if the body differs from what you previewed. Optional but recommended; required through the MCP.
+    ChangeCampaignBody:
+      type: object
+      properties:
+        baseRevision:
+          type: string
+          description: The `revision` you read (from the definition or the preview). When it is sent, the call fails with `409 revision_conflict` if somebody changed the campaign since, instead of overwriting their change. Optional but recommended; required through the MCP.
+          example: r_3f9c2a1b7d4e5a60
+        dryRun:
+          type: boolean
+          description: Validate and preview only; nothing is saved.
+        previewToken:
+          type: string
+          description: The token returned by the preview of the same body. When it is sent, the apply is refused if the body differs from what you previewed. Optional but recommended; required through the MCP.
         note:
           type: string
+          description: A short note saved with the logic version and the audit log.
         cascadeLogic:
           type: boolean
           description: When removing elements, also remove the rules and conditions that reference them.
@@ -4283,7 +4749,12 @@ components:
 
         Fields, tasks and options change through their element. Send the full `fields` or `tasks` list in `set`: entries are matched by `id`, so an entry keeps what you do not resend (a field always needs its `type`), an entry without `id` is new, and an entry you leave out is removed. Rules that use something you remove must change in the same call, or set `cascadeLogic: true`.
 
-        `setLogic` (`mode` `replace` or `patch`, with `rules`, `removeRules`, `defaultHide`, `defaultNotRequested`, `confirmClear`) and `restoreLogic` (`versionId`) change the conditional logic; only one logic operation is allowed per call.
+        `setLogic` and `restoreLogic` change the conditional logic; only one logic operation is allowed per call.
+        - `setLogic` with `mode: replace` (the default) replaces every rule with `rules`.
+        - `setLogic` with `mode: patch` keeps the other rules: a rule in `rules` with the `id` of an existing rule replaces it, a rule without `id` is added, and `removeRules` lists the ids to delete.
+        - In both modes, `defaultHide` and `defaultNotRequested` replace the whole list when you send them: include every id that should stay in it.
+        - Removing every rule or emptying a default list needs `confirmClear: true`.
+        - `restoreLogic` puts back the version `versionId` (from `GET /campaigns/{campaignId}/logic/versions`).
       properties:
         op:
           type: string
@@ -4304,7 +4775,37 @@ components:
         to:
           description: 'With `move`: the new place, with the same values as `position`.'
           example: start
-      additionalProperties: true
+        mode:
+          type: string
+          enum: [replace, patch]
+          default: replace
+          description: 'With `setLogic`: replace every rule, or patch the rules you send.'
+        rules:
+          type: array
+          description: 'With `setLogic`: the rules. Ids of new elements, fields, tasks and options can be written `@<ref>`.'
+          items:
+            $ref: '#/components/schemas/LogicRule'
+        removeRules:
+          type: array
+          description: 'With `setLogic` and `mode: patch`: ids of the rules to delete.'
+          items:
+            type: string
+        defaultHide:
+          type: array
+          description: 'With `setLogic`: ids hidden until a rule shows them. Replaces the whole list.'
+          items:
+            type: string
+        defaultNotRequested:
+          type: array
+          description: 'With `setLogic`: ids not requested until a rule requests them. Replaces the whole list.'
+          items:
+            type: string
+        confirmClear:
+          type: boolean
+          description: 'With `setLogic`: confirms that removing every rule or emptying a default list is intended.'
+        versionId:
+          type: string
+          description: 'With `restoreLogic`: the version to put back.'
     Logic:
       type: object
       properties:
@@ -4361,7 +4862,8 @@ components:
           description: Allowed operators depend on the type of the source, see `GET /builder/reference`.
         value:
           type: string
-          description: For choice fields this is the option id. Dates are `MM-DD-YYYY`.
+          description: The value to compare with. For choice fields this is the option id. Numbers can be sent as numbers and are returned as strings. Dates are written `YYYY-MM-DD` (`MM-DD-YYYY` is also accepted) and are always returned as `YYYY-MM-DD`.
+          example: '2026-12-31'
         values:
           type: array
           items:
@@ -4378,9 +4880,20 @@ components:
               type: string
             status:
               type: string
+              enum: [draft, open, closed]
             revision:
               type: string
               example: r_3f9c2a1b7d4e5a60
+            placeholders:
+              type: array
+              description: The contact placeholders of the campaign. Their ids go in the `assign.contactPlaceholders` of an element.
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  name:
+                    type: string
             settings:
               $ref: '#/components/schemas/CampaignSettings'
             elements:
@@ -4395,6 +4908,26 @@ components:
                   properties:
                     ruleCount:
                       type: integer
+                      description: The number of rules before the `target`, `source`, `action` and `ruleId` filters.
+            messages:
+              type: array
+              description: The messages of the campaign (the request email and the reminders), at most 50. Read only.
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                  type:
+                    type: string
+                  channel:
+                    type: string
+                  title:
+                    type: string
+                  message:
+                    type: string
+                  isRequest:
+                    type: boolean
+                    description: '`true` for the message sent with the request, `false` for a reminder.'
             openRequests:
               type: integer
         total:
@@ -4405,6 +4938,7 @@ components:
           type: integer
     LogicVersion:
       type: object
+      description: A saved version of the conditional logic. The list returns the version details; one version also returns its logic (`defaultHide`, `defaultNotRequested` and `rules`).
       properties:
         id:
           type: string
@@ -4413,45 +4947,92 @@ components:
           format: date-time
         savedBy:
           type: string
+          description: The id of the user who saved it.
         source:
           type: string
-          enum: [app, api, mcp, unknown]
+          enum: [builder, config, restore, clean, api, mcp, unknown]
+          description: 'Where the change was made: `builder` (the campaign builder of the app), `config` (the default lists on the campaign page), `restore` (a version put back from the history), `clean` (the automatic cleanup after something was deleted), `api`, `mcp`, or `unknown` for older versions.'
         note:
           type: string
         ruleCount:
           type: integer
+        hash:
+          type: string
+          description: In the list, a fingerprint of the logic content. Two versions with the same hash hold the same logic.
+        defaultHide:
+          type: array
+          description: Only when one version is requested.
+          items:
+            type: string
+        defaultNotRequested:
+          type: array
+          description: Only when one version is requested.
+          items:
+            type: string
         rules:
           type: array
-          description: Only when a single version is requested.
+          description: Only when one version is requested.
           items:
             $ref: '#/components/schemas/LogicRule'
     BuilderResult:
       type: object
-      description: Result of a creation or a change. With `dryRun` the preview fields are returned and nothing is saved.
+      description: The result of a creation or a change, in `data` like every builder response.
+      required: [data]
+      properties:
+        data:
+          $ref: '#/components/schemas/BuilderResultData'
+    BuilderResultData:
+      type: object
+      description: |
+        A preview (`dryRun: true`) saves nothing and returns `dryRun`, `revision`, `previewToken`, `summary`, `impact`, `refs`, `warnings`, and `rules` when the logic changes.
+
+        An apply returns `applied`, `previousRevision`, the new `revision`, `refs`, `summary`, `warnings`, `settingsChanged`, and `logic` when the logic changed. `POST /campaigns` also returns the `id` and `status` of the new campaign.
       properties:
         dryRun:
           type: boolean
+          description: '`true` in a preview.'
         applied:
           type: boolean
+          description: '`true` once the change is saved.'
         id:
           type: string
+          description: With `POST /campaigns`, the id of the new campaign.
         status:
           type: string
+          description: With `POST /campaigns`, the status of the new campaign, always `draft`.
+          example: draft
         revision:
           type: string
+          description: In a preview, the current revision of the campaign (send it as `baseRevision` with the apply). After an apply, the new revision.
+          example: r_8c41d07e2b9a3f15
         previousRevision:
           type: string
+          description: After an apply, the revision before the change.
         previewToken:
           type: string
+          description: In a preview, a token to send with the same body when you apply. The apply is then refused if the body differs from what you previewed. Required through the MCP.
         previewExpiresInSeconds:
           type: integer
+          description: How long the `previewToken` stays valid.
+          example: 900
         summary:
           type: array
+          description: What each operation does, in order.
           items:
-            type: object
+            $ref: '#/components/schemas/BuilderSummaryEntry'
         impact:
+          $ref: '#/components/schemas/BuilderImpact'
+        rules:
+          type: array
+          description: In a preview that changes the logic, every rule as it will be saved (with its id) and a plain-language `explanation`. Left out above 200 rules.
+          items:
+            $ref: '#/components/schemas/LogicRule'
+        logic:
           type: object
-          description: 'In a preview, what the change does: element counts, logic before and after, `settings` (every setting value that changes, see `SettingsChange`), `openRequests` and `effect` in plain words.'
+          description: After an apply that changed the logic, the number of rules saved.
+          properties:
+            rules:
+              type: integer
         refs:
           type: object
           description: Maps each `ref` you used to the id it received. A preview and the apply that follows give the same ids.
@@ -4481,6 +5062,110 @@ components:
             $ref: '#/components/schemas/SettingsChange'
         warnings:
           type: array
+          description: Problems that do not block the change, such as a rule that shows an element that is not hidden by default.
+          items:
+            $ref: '#/components/schemas/BuilderProblem'
+    BuilderSummaryEntry:
+      type: object
+      description: What one operation does. The other properties depend on `op`.
+      properties:
+        op:
+          type: string
+          enum: [add, update, move, remove, setLogic, restoreLogic]
+        id:
+          type: string
+          description: The element id. With `add`, the id the new element receives.
+        type:
+          type: string
+          description: With `add`, the element type.
+        ref:
+          type: string
+          description: With `add`, the `ref` you gave the element.
+        keys:
+          type: array
+          description: With `update`, the properties you changed.
+          items:
+            type: string
+        index:
+          type: integer
+          description: With `move`, the new position of the element (0 is the first).
+        mode:
+          type: string
+          enum: [replace, patch]
+          description: With `setLogic`, the mode used.
+        rules:
+          type: integer
+          description: With `setLogic`, the number of rules after the change.
+        versionId:
+          type: string
+          description: With `restoreLogic`, the version restored.
+    BuilderImpact:
+      type: object
+      description: In a preview, what the change does.
+      properties:
+        elements:
+          type: object
+          description: How many elements the change adds, updates, moves and removes. `moved` also counts the elements whose position shifts because an element is added or removed before them.
+          properties:
+            added:
+              type: integer
+            updated:
+              type: integer
+            moved:
+              type: integer
+            removed:
+              type: integer
+        logic:
+          type: object
+          nullable: true
+          description: '`null` when the logic does not change. With `setLogic` (or `cascadeLogic`), the number of rules before and after. With `restoreLogic`, `restore` is the version id.'
+          properties:
+            rulesBefore:
+              type: integer
+            rulesAfter:
+              type: integer
+            cascade:
+              type: object
+              nullable: true
+              description: With `cascadeLogic`, how many rules were changed and how many removed because they used something you remove.
+              properties:
+                changedRules:
+                  type: integer
+                droppedRules:
+                  type: integer
+            restore:
+              type: string
+        settings:
+          type: array
+          description: Every setting value that changes, with its value before and after.
+          items:
+            $ref: '#/components/schemas/SettingsChange'
+        openRequests:
+          type: integer
+          description: How many requests of the campaign are still open.
+        effect:
+          type: string
+          description: When the change takes effect, in plain words. Logic applies live to open requests; elements and settings apply to requests sent from now on.
+          example: Logic changes apply live to the 2 open request(s). Element changes apply to requests sent from now on.
+    Error:
+      type: object
+      description: |
+        The body of an error response: a `message`, and the HTTP status repeated in `error` or, depending on the endpoint, in `code`. Rely on the HTTP status itself.
+
+        The campaign builder and campaign settings endpoints always send `error` (the HTTP status), `code` (a word such as `validation_failed`), `message` and `details`.
+      properties:
+        error:
+          type: integer
+          description: The HTTP status.
+          example: 404
+        code:
+          description: In the campaign builder and campaign settings endpoints, a word that says what went wrong, such as `rate_limited` or `validation_failed`. In other endpoints, the HTTP status when `error` is not sent.
+        message:
+          type: string
+          description: What went wrong, in plain words.
+        details:
+          type: array
+          description: In the campaign builder and campaign settings endpoints, every problem with the `path` of the property it is about.
           items:
             $ref: '#/components/schemas/BuilderProblem'
     SettingsConfirmList:
@@ -4557,32 +5242,35 @@ components:
           description: 'Internal use only: the element is for your team and is not shown to the recipient in the portal.'
           default: false
           example: false
-        duedate:
+        dueDate:
           type: object
           properties:
-            duedateType:
+            type:
               type: string
               enum: ['no', fixed, after-request, before-due-date, after-due-date]
-              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
               default: 'no'
               example: after-request
-            duedateDate:
+            date:
               type: string
+              nullable: true
               maxLength: 40
-              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
               format: date
               example: '2026-12-31'
-            duedateOffset:
+            offsetDays:
               type: integer
+              nullable: true
               minimum: 1
               maximum: 3650
-              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
               example: 7
+          required: [type]
           additionalProperties: false
-          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          description: 'Due date of this element, shown to the recipient and in the request. Same names as the campaign setting requests.dueDate, with more relative types. Replaces the whole previous due date when you update it. Examples: {"type":"no"}, {"type":"fixed","date":"2026-12-31"}, {"type":"after-request","offsetDays":7}.'
           example:
-            duedateType: after-request
-            duedateOffset: 7
+            type: after-request
+            offsetDays: 7
         assign:
           type: object
           properties:
@@ -4695,32 +5383,35 @@ components:
           maxLength: 100
           description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
           example: passport
-        duedate:
+        dueDate:
           type: object
           properties:
-            duedateType:
+            type:
               type: string
               enum: ['no', fixed, after-request, before-due-date, after-due-date]
-              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
               default: 'no'
               example: after-request
-            duedateDate:
+            date:
               type: string
+              nullable: true
               maxLength: 40
-              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
               format: date
               example: '2026-12-31'
-            duedateOffset:
+            offsetDays:
               type: integer
+              nullable: true
               minimum: 1
               maximum: 3650
-              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
               example: 7
+          required: [type]
           additionalProperties: false
-          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          description: 'Due date of this element, shown to the recipient and in the request. Same names as the campaign setting requests.dueDate, with more relative types. Replaces the whole previous due date when you update it. Examples: {"type":"no"}, {"type":"fixed","date":"2026-12-31"}, {"type":"after-request","offsetDays":7}.'
           example:
-            duedateType: after-request
-            duedateOffset: 7
+            type: after-request
+            offsetDays: 7
         assign:
           type: object
           properties:
@@ -5147,9 +5838,9 @@ components:
           extensions: [pdf, jpg, png]
           maxsize: 10
           multipleupload: false
-        duedate:
-          duedateType: after-request
-          duedateOffset: 7
+        dueDate:
+          type: after-request
+          offsetDays: 7
         assign:
           contactPlaceholders: [main-contact]
     BuilderElementForm:
@@ -5206,32 +5897,35 @@ components:
           maxLength: 100
           description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
           example: passport
-        duedate:
+        dueDate:
           type: object
           properties:
-            duedateType:
+            type:
               type: string
               enum: ['no', fixed, after-request, before-due-date, after-due-date]
-              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
               default: 'no'
               example: after-request
-            duedateDate:
+            date:
               type: string
+              nullable: true
               maxLength: 40
-              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
               format: date
               example: '2026-12-31'
-            duedateOffset:
+            offsetDays:
               type: integer
+              nullable: true
               minimum: 1
               maximum: 3650
-              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
               example: 7
+          required: [type]
           additionalProperties: false
-          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          description: 'Due date of this element, shown to the recipient and in the request. Same names as the campaign setting requests.dueDate, with more relative types. Replaces the whole previous due date when you update it. Examples: {"type":"no"}, {"type":"fixed","date":"2026-12-31"}, {"type":"after-request","offsetDays":7}.'
           example:
-            duedateType: after-request
-            duedateOffset: 7
+            type: after-request
+            offsetDays: 7
         assign:
           type: object
           properties:
@@ -5746,9 +6440,9 @@ components:
         type: form
         ref: company
         name: 'Company details'
-        duedate:
-          duedateType: fixed
-          duedateDate: '2026-12-31'
+        dueDate:
+          type: fixed
+          date: '2026-12-31'
         fields:
           - ref: legalName
             type: shortText
@@ -5830,32 +6524,35 @@ components:
           maxLength: 100
           description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
           example: passport
-        duedate:
+        dueDate:
           type: object
           properties:
-            duedateType:
+            type:
               type: string
               enum: ['no', fixed, after-request, before-due-date, after-due-date]
-              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
               default: 'no'
               example: after-request
-            duedateDate:
+            date:
               type: string
+              nullable: true
               maxLength: 40
-              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
               format: date
               example: '2026-12-31'
-            duedateOffset:
+            offsetDays:
               type: integer
+              nullable: true
               minimum: 1
               maximum: 3650
-              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
               example: 7
+          required: [type]
           additionalProperties: false
-          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          description: 'Due date of this element, shown to the recipient and in the request. Same names as the campaign setting requests.dueDate, with more relative types. Replaces the whole previous due date when you update it. Examples: {"type":"no"}, {"type":"fixed","date":"2026-12-31"}, {"type":"after-request","offsetDays":7}.'
           example:
-            duedateType: after-request
-            duedateOffset: 7
+            type: after-request
+            offsetDays: 7
         assign:
           type: object
           properties:
@@ -6091,32 +6788,44 @@ components:
                     description: 'Initial state of the task checkbox. auto-\* = the recipient cannot click it (it changes by logic or by your team). unchecked: Not done yet. checked: Already done. disabled: Greyed out. auto-unchecked: Not done, and not clickable by the recipient. auto-checked: Done, and not clickable by the recipient.'
                     default: unchecked
                     example: unchecked
-                  duedateType:
-                    type: string
-                    enum: ['no', fixed, after-request, before-due-date, after-due-date]
-                    description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
-                    default: 'no'
-                    example: after-request
-                  duedateDate:
-                    type: string
-                    maxLength: 40
-                    description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
-                    format: date
-                    example: '2026-12-31'
-                  duedateOffset:
-                    type: integer
-                    minimum: 1
-                    maximum: 3650
-                    description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
-                    example: 7
+                  dueDate:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        enum: ['no', fixed, after-request, before-due-date, after-due-date]
+                        description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
+                        default: 'no'
+                        example: after-request
+                      date:
+                        type: string
+                        nullable: true
+                        maxLength: 40
+                        description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
+                        format: date
+                        example: '2026-12-31'
+                      offsetDays:
+                        type: integer
+                        nullable: true
+                        minimum: 1
+                        maximum: 3650
+                        description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
+                        example: 7
+                    required: [type]
+                    additionalProperties: false
+                    description: 'Due date of this task, with the same names and rules as an element due date. Replaces the whole previous due date when you update it.'
+                    example:
+                      type: after-request
+                      offsetDays: 3
                 additionalProperties: false
-                description: 'Button, assignment, initial state and due date of the task. The due date keys follow the same rules as an element due date.'
+                description: 'Button, assignment, initial state and due date of the task.'
                 example:
                   ctaType: external
                   ctaText: 'Book a call'
                   ctaLink: 'https://example.com/book'
-                  duedateType: after-request
-                  duedateOffset: 3
+                  dueDate:
+                    type: after-request
+                    offsetDays: 3
             additionalProperties: false
             description: 'One task of a tasks element.'
             example:
@@ -6138,8 +6847,9 @@ components:
               ctaType: external
               ctaText: 'Book a call'
               ctaLink: 'https://example.com/book'
-              duedateType: after-request
-              duedateOffset: 3
+              dueDate:
+                type: after-request
+                offsetDays: 3
           - ref: policy
             name: 'I read the policy'
             settings:
@@ -6284,32 +6994,35 @@ components:
           maxLength: 100
           description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
           example: passport
-        duedate:
+        dueDate:
           type: object
           properties:
-            duedateType:
+            type:
               type: string
               enum: ['no', fixed, after-request, before-due-date, after-due-date]
-              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
               default: 'no'
               example: after-request
-            duedateDate:
+            date:
               type: string
+              nullable: true
               maxLength: 40
-              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
               format: date
               example: '2026-12-31'
-            duedateOffset:
+            offsetDays:
               type: integer
+              nullable: true
               minimum: 1
               maximum: 3650
-              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
               example: 7
+          required: [type]
           additionalProperties: false
-          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          description: 'Due date of this element, shown to the recipient and in the request. Same names as the campaign setting requests.dueDate, with more relative types. Replaces the whole previous due date when you update it. Examples: {"type":"no"}, {"type":"fixed","date":"2026-12-31"}, {"type":"after-request","offsetDays":7}.'
           example:
-            duedateType: after-request
-            duedateOffset: 7
+            type: after-request
+            offsetDays: 7
         assign:
           type: object
           properties:
@@ -6449,32 +7162,35 @@ components:
           maxLength: 100
           description: 'Short name used to rename uploaded files and in the {item_nickname} merge variable. Only used when the campaign setting requests.paths is on.'
           example: passport
-        duedate:
+        dueDate:
           type: object
           properties:
-            duedateType:
+            type:
               type: string
               enum: ['no', fixed, after-request, before-due-date, after-due-date]
-              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs duedateDate. after-request: Relative - after sending date: N days after the request is sent. Needs duedateOffset. before-due-date: Relative - before request due date: N days before the due date of the request. Needs duedateOffset; the request must have a due date (campaign setting "Due date"). after-due-date: Relative - after request due date: N days after the due date of the request. Needs duedateOffset; the request must have a due date.'
+              description: 'When the item is due. no = no due date; fixed = a calendar date; after-request = N days after the request is sent; before-due-date / after-due-date = N days before / after the due date of the request. no: No due date. fixed: A calendar date you choose. Needs date. after-request: Relative - after sending date: N days after the request is sent. Needs offsetDays. before-due-date: Relative - before request due date: N days before the due date of the request. Needs offsetDays; the request must have a due date (campaign setting requests.dueDate). after-due-date: Relative - after request due date: N days after the due date of the request. Needs offsetDays; the request must have a due date.'
               default: 'no'
               example: after-request
-            duedateDate:
+            date:
               type: string
+              nullable: true
               maxLength: 40
-              description: 'The due date for duedateType "fixed", as a calendar date. Only with duedateType "fixed".'
+              description: 'The due date for type "fixed", as a calendar date. Only with type "fixed".'
               format: date
               example: '2026-12-31'
-            duedateOffset:
+            offsetDays:
               type: integer
+              nullable: true
               minimum: 1
               maximum: 3650
-              description: 'Number of days for the relative types, 1 or more (the app treats 0 as "no due date"). Only with after-request, before-due-date or after-due-date.'
+              description: 'Number of days for the relative types, 1 or more. Only with after-request, before-due-date or after-due-date.'
               example: 7
+          required: [type]
           additionalProperties: false
-          description: 'Due date of this element, shown to the recipient and in the request. Replaces the whole previous due date when you update it. Examples: {"duedateType":"no"}, {"duedateType":"fixed","duedateDate":"2026-12-31"}, {"duedateType":"after-request","duedateOffset":7}.'
+          description: 'Due date of this element, shown to the recipient and in the request. Same names as the campaign setting requests.dueDate, with more relative types. Replaces the whole previous due date when you update it. Examples: {"type":"no"}, {"type":"fixed","date":"2026-12-31"}, {"type":"after-request","offsetDays":7}.'
           example:
-            duedateType: after-request
-            duedateOffset: 7
+            type: after-request
+            offsetDays: 7
         assign:
           type: object
           properties:
@@ -8053,6 +8769,9 @@ components:
                 items:
                   type: string
                   enum: [autoArchive, crmStatusSync]
+              note:
+                type: string
+                description: 'Custom statuses only: which value each setting uses.'
         cloudServices:
           type: array
           description: 'Cloud storage connected to your account, for `integrations.cloudStorage`. Browse their folders with `GET /campaigns/{campaignId}/settings/choices/cloud-folders`.'
@@ -9370,7 +10089,8 @@ components:
           description: Campaign creation date
         status:
           type: string
-          description: Campaign status
+          enum: [draft, open, closed]
+          description: '`draft` (created with `POST /campaigns` and not published yet), `open`, or `closed` (archived).'
         documents:
           type: array
           items:
@@ -9593,7 +10313,7 @@ components:
           format: date-time
   responses:
     BuilderError:
-      description: The request was refused. `code` is one of `validation_failed`, `referenced_by_logic`, `confirm_clear_required`, `confirmation_required` (settings that need `confirm`), `forbidden` (403, a right is missing), `revision_conflict` (409), `preview_required` (428), `invalid_state`, `quota_exceeded`, `not_connected` and `reconnect_needed` (a cloud service), `cloud_error` (502) and others. `details` lists every problem with its `path` and a `code` such as `required`, `invalid_value`, `not_applicable` (a property used on a type it does not apply to), `not_available` (a feature your plan or account does not have), `unknown_member`, `unknown_group`, `unknown_placeholder` (an assignee that does not exist), `unknown_reference` (an id that does not exist, such as a status, a CRM property or a Slack channel) or `invalid_for_action`.
+      description: The request was refused. `code` is one of `validation_failed`, `referenced_by_logic`, `confirm_clear_required`, `confirmation_required` (settings or an archive that need `confirm`), `preview_required` (400 when the `previewToken` does not match the body; 428 on MCP connections when it is missing), `forbidden` (403, a right is missing), `revision_conflict` (409), `invalid_state` (409, for example publishing a campaign that is not a draft), `request_in_progress` (409) and `idempotency_key_reused` (422) with an `Idempotency-Key`, `quota_exceeded`, `not_connected` and `reconnect_needed` (a cloud service), `cloud_error` (502) and others. `details` lists every problem with its `path` and a `code` such as `required`, `invalid_value`, `not_applicable` (a property used on a type it does not apply to), `not_available` (a feature your plan or account does not have), `unknown_member`, `unknown_group`, `unknown_placeholder` (an assignee that does not exist), `unknown_reference` (an id that does not exist, such as a status, a CRM property or a Slack channel) or `invalid_for_action`.
       content:
         application/json:
           schema:
@@ -9603,6 +10323,35 @@ components:
                 type: integer
               code:
                 type: string
+              message:
+                type: string
+              details:
+                type: array
+                items:
+                  $ref: '#/components/schemas/BuilderProblem'
+          example:
+            error: 409
+            code: revision_conflict
+            message: The campaign changed since you read it. Read it again and retry.
+            details:
+              - level: error
+                code: revision_conflict
+                path: baseRevision
+                message: current revision is r_6be7754179fd906b
+                currentRevision: r_6be7754179fd906b
+    BuilderPreviewRequired:
+      description: Precondition Required -- only on MCP connections (OAuth or MCP keys). Changes made through the MCP must be previewed first and applied with the `previewToken` of that preview. API keys do not get this error.
+      content:
+        application/json:
+          schema:
+            type: object
+            properties:
+              error:
+                type: integer
+                example: 428
+              code:
+                type: string
+                example: preview_required
               message:
                 type: string
               details:
@@ -9623,16 +10372,63 @@ components:
                 type: string
     '400':
       description: Bad Request -- Your request is invalid.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: 400
+            message: Bad request. contacts must be an array of contact ids or contact objects.
     '401':
       description: Unauthorized -- Your API key is wrong or missing. Make sure you use Basic authentication with an empty username and your API key as the password (`:YOUR_API_KEY`).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: 401
+            message: Invalid API key.
     '403':
-      description: Forbidden -- The object requested is hidden for administrators only.
+      description: Forbidden -- You are not allowed to see or change this object (for example it is restricted to administrators), or your plan does not include this feature.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     '404':
       description: Not Found -- The specified object could not be found.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: 404
+            message: Not found
     '429':
-      description: Too Many Requests -- You're requesting too many objects! Slow down!
+      description: |
+        Too Many Requests -- Slow down and retry later. When the response has a `Retry-After` header, wait that many seconds.
+
+        The campaign builder and campaign settings endpoints allow each user 300 reads and 60 writes per minute (previews count as reads). Above that they answer `429` with `code: rate_limited` and `Retry-After`.
+      headers:
+        Retry-After:
+          description: Seconds to wait before retrying.
+          schema:
+            type: integer
+            example: 12
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+          example:
+            error: 429
+            code: rate_limited
+            message: Too many requests.
+            details: []
     '500':
       description: Internal Server Error -- We had a problem with our server. Try again later.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
     '503':
       description: Service Unavailable -- We're temporarily offline for maintenance. Please try again later.
   securitySchemes:

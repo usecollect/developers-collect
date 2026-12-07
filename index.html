@@ -176,13 +176,14 @@
         preferredSecurityScheme: 'basicAuth',
         securitySchemes: {
           // Collect uses an empty username; the API key goes in the password field.
-          basicAuth: { username: '', password: '' },
+          // The placeholder makes the code samples show where the key goes (-u ":YOUR_API_KEY").
+          basicAuth: { username: '', password: 'YOUR_API_KEY' },
         },
       },
     })
 
     // Build the AI prompt with full API context
-    const aiPrompt = `I'm working with the Collect API (https://api.usecollect.com/v1). It uses HTTP Basic Auth with an empty username and the API key as the password (credentials are \`:API_KEY\`, e.g. curl -u ":API_KEY"). The API has these resources: Teams, Users, Campaigns, Requests (with messages, contributors, document sync, PDF export), Elements (documents, forms, e-signatures), Contacts, and Webhooks. Help me integrate with this API.`
+    const aiPrompt = `I'm working with the Collect API (https://api.usecollect.com/v1). It uses HTTP Basic Auth with an empty username and the API key as the password (credentials are \`:API_KEY\`, e.g. curl -u ":API_KEY"). The API has these resources: Teams, Users, Campaigns (including creating campaigns and changing their elements, conditional logic and settings; GET /builder/reference describes every property with tested examples), Requests (with messages, contributors, document sync, PDF export), Elements (documents, forms, e-signatures), Contacts, and Webhooks. Help me integrate with this API.`
     const encodedPrompt = encodeURIComponent(aiPrompt)
 
     const aiTargets = [
