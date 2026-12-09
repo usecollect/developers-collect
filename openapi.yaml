@@ -2831,6 +2831,16 @@ paths:
       summary: Upload a file
       description: |
         This endpoint allows you to upload a file to a doc element. You can upload a remote file using the `url` parameter or a file encoded in base64 using the `data` parameter.
+
+        #### Uploading from a browser
+
+        When the file has to be posted by a browser, straight to Collect, your server can mint a short-lived token for one request. The usual API key on this endpoint stays valid. The token is accepted only here.
+
+        `POST /requests/{requestId}/upload-token`, with your API key. The body may include `duration`, a whole number of seconds. Omitted, the token lasts 15 minutes (900). The maximum is 2 hours (7200). The response returns `token` once, plus `id`, `requestId`, `expiresAt` and `duration`. Only a hash of the token is stored.
+
+        The browser then calls `POST /upload` with that token, as `Authorization: Bearer <token>` or in place of the API key. `elementId` must be a document element of that same request. The token can be used again until it expires, and the upload follows the rights of the user who created it.
+
+        `DELETE /requests/{requestId}/upload-token/{tokenId}`, with your API key, deletes the token. Expired tokens are removed as well.
       requestBody:
         content:
           application/json:
